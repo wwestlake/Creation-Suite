@@ -37,6 +37,7 @@ endif()
 add_library(creation_suite_frust_plugin_runtime STATIC
     include/creation/frust/PluginRuntime.h
     include/creation/frust/ScriptRunner.h
+    src/PanicGuard.cpp
     src/PluginRuntime.cpp
     src/ScriptRunner.cpp
     src/PluginRuntimeFiles.cpp
