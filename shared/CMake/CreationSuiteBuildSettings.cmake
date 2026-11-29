@@ -67,6 +67,24 @@ function(creation_suite_get_shared_bin_dir out_var)
     set(${out_var} "${CREATION_SUITE_WORKSPACES_ROOT}/${CREATION_SUITE_AGENT_ID}-$<LOWER_CASE:$<CONFIG>>-bin" PARENT_SCOPE)
 endfunction()
 
+# The VFS service is a SUITE service, not part of any one app. Every app that runs in the suite calls this on its
+# executable targets: the service is added to the app's build if it is not already (so a normal build of the app brings
+# it up to date, never an old copy from somewhere else) and staged beside the app's executable, which is the first place
+# the app looks for it at run time.
+function(creation_suite_use_vfs_service app_target)
+    creation_suite_init_build_settings()
+    if(NOT TARGET CreationSuiteVfsService)
+        add_subdirectory("${CREATION_SUITE_REPO_ROOT}/services/VfsService" "${CMAKE_BINARY_DIR}/CreationSuiteVfsService")
+    endif()
+    add_dependencies(${app_target} CreationSuiteVfsService)
+    add_custom_command(TARGET ${app_target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:CreationSuiteVfsService>" "$<TARGET_FILE_DIR:${app_target}>/"
+        COMMAND cmd /c "if exist \"$<TARGET_FILE_DIR:CreationSuiteVfsService>\\z.dll\" copy /Y \"$<TARGET_FILE_DIR:CreationSuiteVfsService>\\z.dll\" \"$<TARGET_FILE_DIR:${app_target}>\\\" >nul"
+        COMMAND cmd /c "if exist \"$<TARGET_FILE_DIR:CreationSuiteVfsService>\\zd.dll\" copy /Y \"$<TARGET_FILE_DIR:CreationSuiteVfsService>\\zd.dll\" \"$<TARGET_FILE_DIR:${app_target}>\\\" >nul"
+        COMMENT "Staging the suite VFS service beside ${app_target}"
+    )
+endfunction()
+
 function(creation_suite_add_shared_bin_copy target_name)
     creation_suite_get_shared_bin_dir(_shared_bin_dir)
     add_custom_command(TARGET ${target_name} POST_BUILD

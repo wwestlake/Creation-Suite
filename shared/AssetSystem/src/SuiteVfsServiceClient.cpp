@@ -36,32 +36,19 @@ std::atomic<bool>& launchAttempted()
     return b;
 }
 
-// Real bug fixed here: this used to be a hardcoded dev-tree literal
-// ("D:/CreationSuite-Workspaces/codex-{debug,release}-bin"), unreachable
-// by anything outside this exact dev machine's build layout -- including
-// an external process (a Blender add-on) that needs the same launch
-// capability. Now reads suiteExecutablesRoot from the suite's own
-// settings file (SuiteSettings.h), whose default value matches the old
-// hardcoded literal exactly, so behavior is unchanged until someone
-// actually configures a different location.
+// Where the suite's storage service is, in order: beside the program that is running (every app's build stages the service
+// there, see creation_suite_use_vfs_service), then where the installer put it. Nothing is read from AppData: the only thing
+// the suite keeps outside the VFS is the VFS root pointer.
 juce::File findServiceExecutable()
 {
-    juce::String loadError;
-    const auto settings = creation::suite::SuiteSettingsStore().load(loadError);
-    const juce::File configured = settings.suiteExecutablesRoot.isNotEmpty() ? juce::File(settings.suiteExecutablesRoot) : juce::File();
-
-    // In order: the folder in the suite settings, the folder this program runs from, and where the installer puts the shared
-    // services. The first that really holds the service wins, so a stale saved folder does not hide a good install.
-    const juce::File folders[] = {
-        configured,
-        juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory(),
-        creation::suite::installedServicesDirectory() };
+    const juce::File own = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+    const juce::File folders[] = { own, creation::suite::installedServicesDirectory() };
     for (const auto& folder : folders)
         if (folder != juce::File() && folder.getChildFile(creation::suite::vfsServiceExecutableName).existsAsFile())
             return folder.getChildFile(creation::suite::vfsServiceExecutableName);
 
-    // Not found anywhere: the configured place, so a message can name where it was expected.
-    return configured != juce::File() ? configured.getChildFile(creation::suite::vfsServiceExecutableName) : juce::File();
+    // Not found anywhere: where it was expected, so a message can name it.
+    return own.getChildFile(creation::suite::vfsServiceExecutableName);
 }
 }
 
