@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <functional>
 #include <sstream>
 #include <unordered_map>
@@ -104,6 +105,68 @@ constexpr const char* kNormalFromHeightFunction =
     "    return normalize(N - strength * surfaceGrad);\n"
     "}\n";
 
+// Layer sets and triplanar projection. The host interpolates the geometry's per-vertex (id, weight) pairs into one
+// weight per layer (8 layers, two vec4s) because ids cannot be interpolated; these helpers read those weights.
+// Gradients are taken once per projection, outside any branch, so texture mip selection stays valid.
+constexpr const char* kLayerPrologue =
+    "#define CE_USES_VERTEX_LAYERS\n"
+    "vec4 vertexLayerWeights0 = vec4(0.0f);\n"
+    "vec4 vertexLayerWeights1 = vec4(0.0f);\n"
+    // Derivatives exist only in the fragment stage; the vertex stage compiles the same text, so it samples mip 0.
+    "#ifdef CE_VERTEX_STAGE\n"
+    "vec2 LayerDx(vec2 v) { return vec2(0.0f); }\n"
+    "vec2 LayerDy(vec2 v) { return vec2(0.0f); }\n"
+    "#else\n"
+    "vec2 LayerDx(vec2 v) { return dFdx(v); }\n"
+    "vec2 LayerDy(vec2 v) { return dFdy(v); }\n"
+    "#endif\n";
+
+constexpr const char* kLayerSampleFunctions =
+    "vec3 SampleLayerSetGrad(sampler2DArray layerSet, vec2 uv, vec2 dx, vec2 dy, float layer) {\n"
+    "    if (layer >= 0.0f) return textureGrad(layerSet, vec3(uv, layer), dx, dy).rgb;\n"
+    "    float total = dot(vertexLayerWeights0, vec4(1.0f)) + dot(vertexLayerWeights1, vec4(1.0f));\n"
+    "    if (total <= 0.0f) return textureGrad(layerSet, vec3(uv, 0.0f), dx, dy).rgb;\n"
+    "    vec3 color = vec3(0.0f);\n"
+    "    for (int i = 0; i < 4; ++i) {\n"
+    "        float a = vertexLayerWeights0[i];\n"
+    "        float b = vertexLayerWeights1[i];\n"
+    "        if (a > 0.0f) color += a * textureGrad(layerSet, vec3(uv, float(i)), dx, dy).rgb;\n"
+    "        if (b > 0.0f) color += b * textureGrad(layerSet, vec3(uv, float(i + 4)), dx, dy).rgb;\n"
+    "    }\n"
+    "    return color / total;\n"
+    "}\n"
+    "vec3 SampleLayerSet(sampler2DArray layerSet, vec2 uv, float layer) {\n"
+    "    return SampleLayerSetGrad(layerSet, uv, LayerDx(uv), LayerDy(uv), layer);\n"
+    "}\n";
+
+constexpr const char* kTriplanarFunction =
+    "vec3 SampleTriplanar(sampler2DArray layerSet, vec3 p, vec3 n, float scale, float sharpness, float layer) {\n"
+    "    vec3 w = pow(abs(n), vec3(max(sharpness, 0.0f)));\n"
+    "    w /= max(w.x + w.y + w.z, 1e-5f);\n"
+    "    vec2 uvx = p.zy * scale;\n"
+    "    vec2 uvy = p.xz * scale;\n"
+    "    vec2 uvz = p.xy * scale;\n"
+    "    vec3 color = w.x * SampleLayerSetGrad(layerSet, uvx, LayerDx(uvx), LayerDy(uvx), layer);\n"
+    "    color += w.y * SampleLayerSetGrad(layerSet, uvy, LayerDx(uvy), LayerDy(uvy), layer);\n"
+    "    color += w.z * SampleLayerSetGrad(layerSet, uvz, LayerDx(uvz), LayerDy(uvz), layer);\n"
+    "    return color;\n"
+    "}\n";
+
+// "a.png; b.png" -> {"a.png", "b.png"}
+std::vector<std::string> SplitLayerPaths(const std::string& text)
+{
+    std::vector<std::string> paths;
+    std::string current;
+    const auto flush = [&] {
+        const auto first = current.find_first_not_of(" \t\r\n");
+        if (first != std::string::npos) paths.push_back(current.substr(first, current.find_last_not_of(" \t\r\n") - first + 1));
+        current.clear();
+    };
+    for (const char c : text) { if (c == ';') flush(); else current += c; }
+    flush();
+    return paths;
+}
+
 } // namespace
 
 MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::NodeTypeRegistry& registry)
@@ -115,6 +178,9 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
     std::unordered_map<std::string, std::string> textureSlots; // path -> generated uniform name
     bool usesRotator = false;
     bool usesNormalFromHeight = false;
+    bool usesLayers = false, usesTriplanar = false, usesVertexLayers = false;
+    std::unordered_map<std::string, std::string> layerSlots; // joined paths -> generated uniform name
+    std::vector<std::vector<std::string>> layerSetPaths;      // parallel to layerSlots' numbering
 
     // Unary/binary GLSL builtins that differ from their material node name
     // only by capitalization/spelling (UE's canonical names again) -- kept
@@ -129,6 +195,13 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
         const auto* node = graph.FindNode(nodeId);
         if (node == nullptr) { result.errors.push_back("Material graph references a missing node."); return "0.0f"; }
         if (visiting[nodeId]) { result.errors.push_back("Material graph contains a data cycle at node " + std::to_string(nodeId) + "."); return "0.0f"; }
+        if (node->TypeName() == "material.vertexblend") {
+            // Several outputs, so the one-expression-per-node cache below cannot hold it.
+            const auto pin = std::find_if(node->Outputs().begin(), node->Outputs().end(), [&](const ns::Pin& p) { return p.id == outputPin; });
+            const int layer = pin == node->Outputs().end() ? 0 : std::clamp(std::atoi(pin->name.c_str() + 5), 0, 7);
+            usesVertexLayers = true;
+            return std::string("vertexLayerWeights") + (layer < 4 ? "0" : "1") + "[" + std::to_string(layer % 4) + "]";
+        }
         if (const auto cached = cache.find(nodeId); cached != cache.end()) return cached->second;
         visiting[nodeId] = true;
         std::string expression;
@@ -246,6 +319,38 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
                 if (uniformName.empty()) uniformName = "uMaterialTex" + std::to_string(textureSlots.size() - 1);
                 expression = "texture(" + uniformName + ", " + inputExpression("uv", "vUV") + ").rgb";
             }
+        } else if (type == "material.texture.layersample" || type == "material.texture.triplanar") {
+            const auto* layersPin = Input(*node, "layers");
+            const auto* list = layersPin != nullptr ? std::get_if<std::string>(&layersPin->defaultValue) : nullptr;
+            const auto paths = SplitLayerPaths(list != nullptr ? *list : std::string{});
+            if (paths.empty()) {
+                result.errors.push_back("A layer sample node has no layer image paths set.");
+            } else if (paths.size() > 64) {
+                result.errors.push_back("A layer set holds at most 64 images.");
+            } else {
+                const std::string key = *list;
+                auto& uniformName = layerSlots[key];
+                if (uniformName.empty()) {
+                    uniformName = "uMaterialLayers" + std::to_string(layerSlots.size() - 1);
+                    layerSetPaths.push_back(paths);
+                }
+                // An unconnected pin reads its own default, so the -1 "blend by vertex weights" default works.
+                const auto numberInput = [&](const char* name) {
+                    const auto* pin = Input(*node, name);
+                    if (pin == nullptr) return std::string("0.0f");
+                    if (const auto* connection = Incoming(graph, nodeId, pin->id)) return emit(connection->fromNode, connection->fromPin);
+                    return FloatLiteral(pin->defaultValue, 0.0f);
+                };
+                usesLayers = usesVertexLayers = true;
+                if (type == "material.texture.layersample") {
+                    expression = "SampleLayerSet(" + uniformName + ", " + inputExpression("uv", "vUV") + ", " + numberInput("layer") + ")";
+                } else {
+                    usesTriplanar = true;
+                    expression = "SampleTriplanar(" + uniformName + ", " + inputExpression("position", "worldPosition") + ", "
+                               + inputExpression("normal", "worldNormal") + ", " + numberInput("scale") + ", " + numberInput("sharpness")
+                               + ", " + numberInput("layer") + ")";
+                }
+            }
         } else if (type == "material.surface.output") {
             result.errors.push_back("Material Output is not a value expression.");
         } else if (type == "material.power") {
@@ -338,6 +443,9 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
     const std::string worldPositionOffset = value("worldPositionOffset", "vec3(0.0f)");
     if (!result.errors.empty()) return result;
 
+    if (usesVertexLayers) result.source.declarations += kLayerPrologue;
+    if (usesLayers) result.source.declarations += kLayerSampleFunctions;
+    if (usesTriplanar) result.source.declarations += kTriplanarFunction;
     if (usesRotator) result.source.declarations += kRotateUvFunction;
     if (usesNormalFromHeight) result.source.declarations += kNormalFromHeightFunction;
 
@@ -368,6 +476,14 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
     for (const auto& [path, uniformName] : textureSlots) {
         result.source.textures.push_back({path, uniformName});
         result.source.declarations += "uniform sampler2D " + uniformName + ";\n";
+    }
+    // Numbered by first use during the walk above, so emit in that order for a stable uniform numbering.
+    std::vector<std::pair<std::string, std::string>> orderedLayers(layerSlots.begin(), layerSlots.end());
+    std::sort(orderedLayers.begin(), orderedLayers.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+    for (const auto& [joined, uniformName] : orderedLayers) {
+        const auto index = static_cast<std::size_t>(std::stoi(uniformName.substr(std::string("uMaterialLayers").size())));
+        result.source.layerSets.push_back({layerSetPaths[index], uniformName});
+        result.source.declarations += "uniform sampler2DArray " + uniformName + ";\n";
     }
     result.ok = true;
     return result;

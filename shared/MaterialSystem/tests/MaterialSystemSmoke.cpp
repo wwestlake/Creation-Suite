@@ -118,6 +118,65 @@ void RunSmoke()
             throw std::runtime_error("The Switch did not compile to a select:\n" + compiledFlow.source.evaluateFunction);
     }
 
+    // Existing materials compile exactly as before: none of the vertex-layer machinery appears unless a node uses it.
+    {
+        if (compiled.source.declarations.find("CE_USES_VERTEX_LAYERS") != std::string::npos || !compiled.source.layerSets.empty())
+            throw std::runtime_error("A material that uses no layer nodes must not declare vertex layers.");
+    }
+
+    // Layers: a blended triplanar sample of a layer set, with a Vertex Material Blend output driving roughness.
+    {
+        namespace ns = ce::node_system;
+        ns::Graph layered("LayerSmoke");
+        auto* triplanar = ns::AddRegisteredNode(layered, registry, "material.texture.triplanar", &error);
+        auto* blend = ns::AddRegisteredNode(layered, registry, "material.vertexblend", &error);
+        auto* out = ns::AddRegisteredNode(layered, registry, "material.surface.output", &error);
+        if (triplanar == nullptr || blend == nullptr || out == nullptr) throw std::runtime_error("Failed to build the layered material.");
+        for (const auto& pin : triplanar->Inputs())
+            if (pin.name == "layers") triplanar->FindPin(pin.id)->defaultValue = std::string("grass.png; rock.png ;sand.png");
+        ns::PinId baseColor = 0, roughness = 0;
+        for (const auto& pin : out->Inputs()) {
+            if (pin.name == "baseColor") baseColor = pin.id;
+            if (pin.name == "roughness") roughness = pin.id;
+        }
+        const ns::Pin* layer5 = nullptr;
+        const ns::Pin* layer0 = nullptr;
+        for (const auto& pin : blend->Outputs()) {
+            if (pin.name == "layer5") layer5 = &pin;
+            if (pin.name == "layer0") layer0 = &pin;
+        }
+        if (layer5 == nullptr || layer0 == nullptr || blend->Outputs().size() != 8
+            || !layered.Connect(triplanar->Id(), triplanar->Outputs().front().id, out->Id(), baseColor).has_value()
+            || !layered.Connect(blend->Id(), layer5->id, out->Id(), roughness).has_value())
+            throw std::runtime_error("Failed to wire the layered material.");
+        const auto compiledLayers = ce::material::CompileMaterialGraph(layered, registry);
+        if (!compiledLayers.ok) {
+            std::string messages;
+            for (const auto& message : compiledLayers.errors) messages += message + "\n";
+            throw std::runtime_error("The layered material did not compile:\n" + messages);
+        }
+        const auto& source = compiledLayers.source;
+        if (source.layerSets.size() != 1 || source.layerSets.front().uniformName != "uMaterialLayers0"
+            || source.layerSets.front().paths != std::vector<std::string>{"grass.png", "rock.png", "sand.png"})
+            throw std::runtime_error("The layer set slot is wrong.");
+        if (source.declarations.find("#define CE_USES_VERTEX_LAYERS") == std::string::npos
+            || source.declarations.find("uniform sampler2DArray uMaterialLayers0;") == std::string::npos
+            || source.declarations.find("vec3 SampleTriplanar(") == std::string::npos
+            || source.evaluateFunction.find("SampleTriplanar(uMaterialLayers0, worldPosition, worldNormal, 0.25f, 4.0f, -1.0f)") == std::string::npos
+            || source.evaluateFunction.find("roughness = vertexLayerWeights1[1];") == std::string::npos
+            || source.declarations.find("__") != std::string::npos)
+            throw std::runtime_error("The layered GLSL is wrong:\n" + source.declarations + source.evaluateFunction);
+
+        ns::Graph empty("EmptyLayers");
+        auto* bare = ns::AddRegisteredNode(empty, registry, "material.texture.layersample", &error);
+        auto* bareOut = ns::AddRegisteredNode(empty, registry, "material.surface.output", &error);
+        if (bare == nullptr || bareOut == nullptr
+            || !empty.Connect(bare->Id(), bare->Outputs().front().id, bareOut->Id(), bareOut->Inputs().front().id).has_value())
+            throw std::runtime_error("Failed to build the empty layer material.");
+        if (ce::material::CompileMaterialGraph(empty, registry).ok)
+            throw std::runtime_error("A layer sample with no images must not compile.");
+    }
+
     std::cout << "MaterialSystem smoke passed.\n";
 }
 }
