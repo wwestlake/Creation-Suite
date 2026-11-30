@@ -31,6 +31,14 @@ struct MaterialTextureSlot {
     std::string uniformName;
 };
 
+// A Layer Texture Sample / Triplanar Sample node's texture array: the image paths of its layers, in layer order, and
+// the sampler2DArray uniform the compiler generated. The host builds one array texture from the images (resampled to
+// the first image's size) and binds it to `uniformName`.
+struct MaterialLayerSetSlot {
+    std::vector<std::string> paths;
+    std::string uniformName;
+};
+
 struct MaterialShaderSource {
     // Declarations are inserted before both host shaders' main() --
     // parameter uniforms and helper functions (RotateUV, NormalFromHeight)
@@ -51,6 +59,7 @@ struct MaterialShaderSource {
     std::string vertexFunction;
     std::vector<MaterialParameter> parameters;
     std::vector<MaterialTextureSlot> textures;
+    std::vector<MaterialLayerSetSlot> layerSets;
 };
 
 struct MaterialCompileResult {
