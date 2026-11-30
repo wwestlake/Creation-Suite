@@ -66,6 +66,10 @@ extern "C" void PanicPrint(const char* message)
     if (guard.depth == 1) guard.pendingMessage += message;
 }
 
+// Compiled FRust code calls this with the source position before each expression, as a hook for debuggers. An embedding
+// application has no debugger attached, so it does nothing.
+extern "C" void DebugTick(int, int) {}
+
 [[noreturn]] void EndProcess(int code)
 {
     std::fflush(stderr);
@@ -115,6 +119,7 @@ void InstallPanicSupport()
     std::call_once(once, [] {
         frust_plugin_register_host_function("frust_print_str", reinterpret_cast<void*>(&PanicPrint));
         frust_plugin_register_host_function("exit", reinterpret_cast<void*>(&PanicExit));
+        frust_plugin_register_host_function("frust_dbg_tick", reinterpret_cast<void*>(&DebugTick));
     });
 }
 
