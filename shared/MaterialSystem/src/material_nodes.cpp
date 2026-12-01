@@ -197,11 +197,11 @@ void RegisterMaterialNodeTypes(ns::NodeTypeRegistry& registry)
                                   {"uv", {ns::PinKind::Data, ns::DataType::Vec2}, {}}},
                        .outputs = {{"color", {ns::PinKind::Data, ns::DataType::Color}, {}}},
                        .displayName = "Texture Sample", .category = "Texture",
-                       .description = "texture is an absolute file path (e.g. C:/art/rock.png), resolved into a "
-                                      "real GPU texture when the graph compiles -- no asset picker or "
-                                      "drag-and-drop yet, type the path directly."});
+                       .description = "texture is a project texture asset, written asset:<id> (the Materials panel's "
+                                      "Use texture button fills it in). A file path is not accepted: the "
+                                      "graph is saved in the project and must load wherever the game runs."});
 
-    // Layer sets: one texture array built from a ';'-separated list of image paths (one per layer, resampled to the
+    // Layer sets: one texture array built from a ';'-separated list of texture asset references (one per layer, resampled to the
     // first layer's size). A layer index below 0 means "blend by the geometry's per-vertex material weights".
     registry.Register({.typeName = "material.texture.layersample", .domain = ns::Domain::Material,
                        .inputs = {{"layers", {ns::PinKind::Data, ns::DataType::Texture}, std::string("")},
@@ -209,8 +209,8 @@ void RegisterMaterialNodeTypes(ns::NodeTypeRegistry& registry)
                                   {"layer", {ns::PinKind::Data, ns::DataType::Float}, -1.0f}},
                        .outputs = {{"color", {ns::PinKind::Data, ns::DataType::Color}, {}}},
                        .displayName = "Layer Texture Sample", .category = "Texture",
-                       .description = "Samples a texture array. layers is a ';'-separated list of image paths, one per "
-                                      "layer. A layer of 0 or more picks that layer; below 0 (the default) blends the "
+                       .description = "Samples a texture array. layers is a ';'-separated list of project texture assets "
+                                      "(asset:<id>), one per layer. A layer of 0 or more picks that layer; below 0 (the default) blends the "
                                       "layers by the geometry's per-vertex material weights (see Vertex Material Blend). "
                                       "Up to 64 layers; per-vertex blending addresses the first 8."});
     registry.Register({.typeName = "material.texture.triplanar", .domain = ns::Domain::Material,
