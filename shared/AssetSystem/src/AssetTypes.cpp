@@ -50,6 +50,10 @@ AssetKind assetKindFromStorageToken(const juce::String& token)
     if (normalized == "pod") return AssetKind::pod;
     if (normalized == "objectdefinition") return AssetKind::objectDefinition;
     if (normalized == "character") return AssetKind::character;
+    // material and texture were written (toStorageToken) but never read back, so a saved material or texture asset reloaded as
+    // `unknown` and every query by kind missed it.
+    if (normalized == "material") return AssetKind::material;
+    if (normalized == "texture") return AssetKind::texture;
     if (normalized == "game") return AssetKind::game;
     if (normalized == "scene") return AssetKind::scene;
     if (normalized == "instance") return AssetKind::instance;
