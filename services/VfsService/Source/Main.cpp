@@ -233,8 +233,19 @@ int main(int, char*[])
         res.set_content(static_cast<const char*>(data.getData()), data.getSize(), "application/octet-stream");
     });
 
-    http.Put("/suite/entry", [&](const httplib::Request& req, httplib::Response& res)
+    // Entry bodies are raw bytes, read through a content reader. A plain handler lets httplib parse a body that
+    // arrives as application/x-www-form-urlencoded (curl's default for --data-binary) as form fields and refuse
+    // it with 413 past 8 KB, so a file upload without an explicit Content-Type failed.
+    const auto readRawBody = [](const httplib::ContentReader& reader)
     {
+        std::string body;
+        reader([&body](const char* data, size_t length) { body.append(data, length); return true; });
+        return body;
+    };
+
+    http.Put("/suite/entry", [&](const httplib::Request& req, httplib::Response& res, const httplib::ContentReader& reader)
+    {
+        const auto body = readRawBody(reader);
         if (! req.has_param("path"))
         {
             res.status = 400;
@@ -242,7 +253,7 @@ int main(int, char*[])
         }
 
         const auto path = normalizeEntryPath(juce::String(req.get_param_value("path")));
-        const juce::MemoryBlock data(req.body.data(), req.body.size());
+        const juce::MemoryBlock data(body.data(), body.size());
 
         {
             const juce::ScopedLock lock(storeLock);
@@ -582,8 +593,9 @@ int main(int, char*[])
         broadcastEntryChanged(wsClients, wsClientsLock, projectAndPath);
     });
 
-    http.Put("/project/entry", [&](const httplib::Request& req, httplib::Response& res)
+    http.Put("/project/entry", [&](const httplib::Request& req, httplib::Response& res, const httplib::ContentReader& reader)
     {
+        const auto body = readRawBody(reader);
         if (! req.has_param("projectId") || ! req.has_param("path"))
         {
             res.status = 400;
@@ -592,7 +604,7 @@ int main(int, char*[])
 
         const auto projectId = juce::String(req.get_param_value("projectId"));
         const auto path = juce::String(req.get_param_value("path"));
-        const juce::MemoryBlock data(req.body.data(), req.body.size());
+        const juce::MemoryBlock data(body.data(), body.size());
 
         juce::String errorMessage;
         {
