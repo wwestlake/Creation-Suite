@@ -119,5 +119,7 @@ public:
     static juce::Array<SuiteProcessRecord> EnumerateLiveProcesses(double staleSeconds = 15.0);
 
     static juce::File RegistryDirectory();
+    // This process's OS id (0 where unsupported).
+    static juce::uint32 CurrentProcessId();
 };
 }

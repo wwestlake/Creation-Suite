@@ -5,36 +5,158 @@
 
 #include <atomic>
 #include <mutex>
+#include <vector>
+
+#if JUCE_WINDOWS
+#include <windows.h>
+#endif
 
 namespace
 {
 constexpr const char* kServiceAppId = "CreationSuiteVfsService";
 
-// Real bug fixed here: discover() used to be a genuine no-op only within a
-// single client instance's own lifetime. Every SuiteVfsJsonStore/
-// ProjectContainerService call constructs its own throwaway
-// SuiteVfsServiceClient, so when the service isn't already registered, each
-// of the many independent calls made during a single app startup (settings
-// load, project list, control-surface mappings, settings save, ...)
-// redundantly spawned another copy of the service process and blocked the
-// calling thread -- the message thread, during MainComponent's constructor
-// -- for up to its own fresh 10-second poll. Stacked across ~6+ call sites
-// that's a full minute or more of "Not Responding", which is what actually
-// produced the startup hang, not any one blocking call by itself. Caching
-// the launch attempt process-wide makes that spawn+poll happen at most once
-// per run; the cheap registry scan below still runs every call so a service
-// that comes up later (or was already found) is still picked up instantly.
+// How an app finds the one storage service, starts it when it is not running, and finds it again after it went away.
+// Every SuiteVfsJsonStore/ProjectSession/... call makes its own short-lived client and calls discover() first, so a
+// service that stopped (crashed, was killed, or closed itself after an hour idle) is noticed and started again on the next
+// call, and the app never needs a restart to get its storage back.
+//
+// Root cause of the 5 December 2026 outage, corrected here: discover() remembered "a launch was attempted" for the life
+// of the app process. After an app had once started the service, it never started it again: when that service later
+// went away, every save in that app failed until the app was restarted. A heartbeat left behind by a crashed service
+// also kept pointing apps at a dead port for up to 15 seconds, because the record was trusted without checking its
+// process. Now a launch failure only holds off retries for a short while (so a missing service does not stall every call
+// during startup), a record is trusted only while its process exists, concurrent launches across processes are
+// serialized by a named mutex, and the service itself refuses to run twice (Services/VfsService, instance mutex).
 std::mutex& discoveryMutex()
 {
     static std::mutex m;
     return m;
 }
 
-std::atomic<bool>& launchAttempted()
+// When the last launch failed (Time::getMillisecondCounter), 0 if none. A failure holds off further launches for
+// kLaunchRetryHoldOffMs so a broken install answers at once instead of stalling every caller for the full timeout.
+std::atomic<juce::uint32>& lastLaunchFailureMs()
 {
-    static std::atomic<bool> b { false };
-    return b;
+    static std::atomic<juce::uint32> t { 0 };
+    return t;
 }
+constexpr juce::uint32 kLaunchRetryHoldOffMs = 30000;
+
+bool processIsAlive(juce::uint32 pid)
+{
+#if JUCE_WINDOWS
+    if (pid == 0) return false;
+    HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (handle == nullptr) return false;
+    DWORD code = 0;
+    const bool alive = GetExitCodeProcess(handle, &code) && code == STILL_ACTIVE;
+    CloseHandle(handle);
+    return alive;
+#else
+    return pid != 0;
+#endif
+}
+
+// A service process exists (it holds its instance mutex from its first moment), even if it has not written its
+// heartbeat yet.
+bool serviceProcessExists()
+{
+#if JUCE_WINDOWS
+    HANDLE handle = OpenMutexW(SYNCHRONIZE, FALSE, creation::suite::vfsServiceInstanceMutexName);
+    if (handle == nullptr) return false;
+    CloseHandle(handle);
+    return true;
+#else
+    return false;
+#endif
+}
+
+// The service's heartbeat record, only if it is fresh AND its process still exists.
+bool findLiveService(creation::services::SuiteProcessRecord& out)
+{
+    for (const auto& record : creation::services::SuiteProcessRegistry::EnumerateLiveProcesses())
+    {
+        if (record.appId == kServiceAppId && record.httpPort > 0 && processIsAlive(record.processId))
+        {
+            out = record;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool serviceAnswers(int port, int timeoutMs)
+{
+    int statusCode = 0;
+    auto stream = juce::URL("http://127.0.0.1:" + juce::String(port) + "/health").createInputStream(
+        juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
+            .withConnectionTimeoutMs(timeoutMs)
+            .withStatusCode(&statusCode));
+    return stream != nullptr && statusCode == 200;
+}
+
+// Starts the service as a process of its own: no inherited handles or console, its own process group, and out of the
+// launching app's job when Windows allows it, so closing (or killing) the app that happened to start it never takes
+// the service down with it.
+bool launchServiceDetached(const juce::File& serviceExe)
+{
+#if JUCE_WINDOWS
+    const auto path = serviceExe.getFullPathName();
+    const auto folder = serviceExe.getParentDirectory().getFullPathName();
+    juce::String commandLine = "\"" + path + "\"";
+    std::vector<wchar_t> command(commandLine.toWideCharPointer(), commandLine.toWideCharPointer() + commandLine.length());
+    command.push_back(0);
+
+    const auto start = [&](DWORD flags)
+    {
+        STARTUPINFOW startup {};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION info {};
+        if (! CreateProcessW(path.toWideCharPointer(), command.data(), nullptr, nullptr, FALSE, flags, nullptr,
+                             folder.toWideCharPointer(), &startup, &info))
+            return false;
+        CloseHandle(info.hThread);
+        CloseHandle(info.hProcess);
+        return true;
+    };
+
+    const DWORD detached = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+    return start(detached | CREATE_BREAKAWAY_FROM_JOB) || start(detached);   // breakaway is refused inside some jobs
+#else
+    juce::ChildProcess launcher;
+    return launcher.start(serviceExe.getFullPathName(), 0);
+#endif
+}
+
+// Held while an app checks for and starts the service, so apps launched together start it once.
+struct LaunchLock
+{
+    explicit LaunchLock(int timeoutMs)
+    {
+#if JUCE_WINDOWS
+        handle = CreateMutexW(nullptr, FALSE, creation::suite::vfsServiceLaunchMutexName);
+        if (handle != nullptr)
+        {
+            const auto result = WaitForSingleObject(handle, (DWORD) juce::jmax(0, timeoutMs));
+            owned = result == WAIT_OBJECT_0 || result == WAIT_ABANDONED;
+        }
+#else
+        juce::ignoreUnused(timeoutMs);
+        owned = true;
+#endif
+    }
+    ~LaunchLock()
+    {
+#if JUCE_WINDOWS
+        if (owned) ReleaseMutex(handle);
+        if (handle != nullptr) CloseHandle(handle);
+#endif
+    }
+#if JUCE_WINDOWS
+    HANDLE handle = nullptr;
+#endif
+    bool owned = false;
+};
 
 // Where the suite's storage service is, in order: beside the program that is running (every app's build stages the service
 // there, see creation_suite_use_vfs_service), then where the installer put it. Nothing is read from AppData: the only thing
@@ -71,6 +193,14 @@ SuiteVfsServiceClient::ServiceStatus SuiteVfsServiceClient::checkService(int tim
     }
 
     status.version = client.serviceVersion_;
+    if (! serviceAnswers(client.httpPort_, 3000))
+    {
+        status.problem = "The Djehuti Suite storage service is running but does not answer (port "
+                         + juce::String(client.httpPort_) + "). Close every Djehuti program and start this one again; if this "
+                         "message returns, restart your computer.";
+        return status;
+    }
+
     if (client.serviceProtocol_ < minimumVfsServiceProtocol)
     {
         status.problem = "The Djehuti Suite storage service that is running is older than this program needs"
@@ -85,64 +215,55 @@ SuiteVfsServiceClient::ServiceStatus SuiteVfsServiceClient::checkService(int tim
 
 bool SuiteVfsServiceClient::discover(int timeoutMs)
 {
-    for (const auto& record : creation::services::SuiteProcessRegistry::EnumerateLiveProcesses())
+    const auto use = [this](const SuiteProcessRecord& record)
     {
-        if (record.appId == kServiceAppId && record.httpPort > 0)
+        httpPort_ = record.httpPort;
+        serviceProtocol_ = record.serviceProtocol;
+        serviceVersion_ = record.serviceVersion;
+        return true;
+    };
+
+    SuiteProcessRecord record;
+    if (findLiveService(record))
+        return use(record);
+
+    // Not running. A launch that failed a moment ago is not retried yet (see lastLaunchFailureMs).
+    const auto failedAt = lastLaunchFailureMs().load(std::memory_order_acquire);
+    if (failedAt != 0 && juce::Time::getMillisecondCounter() - failedAt < kLaunchRetryHoldOffMs)
+        return false;
+
+    const auto deadline = juce::Time::getMillisecondCounter() + (juce::uint32) juce::jmax(0, timeoutMs);
+    const auto remainingMs = [deadline] { return (int) juce::jmax<juce::int64>(0, (juce::int64) deadline - (juce::int64) juce::Time::getMillisecondCounter()); };
+
+    std::lock_guard<std::mutex> lock(discoveryMutex());   // one launcher per app process...
+    LaunchLock launchLock(remainingMs());                 // ...and one across every suite app
+    if (findLiveService(record))
+        return use(record);
+
+    // A copy that is still starting holds its instance mutex before it writes its heartbeat: wait for it rather than
+    // start another.
+    if (! serviceProcessExists())
+    {
+        const auto serviceExe = findServiceExecutable();
+        if (! serviceExe.existsAsFile() || ! launchServiceDetached(serviceExe))
         {
-            httpPort_ = record.httpPort;
-            serviceProtocol_ = record.serviceProtocol;
-            serviceVersion_ = record.serviceVersion;
-            return true;
+            lastLaunchFailureMs().store(juce::jmax<juce::uint32>(1, juce::Time::getMillisecondCounter()), std::memory_order_release);
+            return false;
         }
     }
 
-    // Someone else already tried (and failed) to launch it this run -- don't
-    // pile on another spawn-and-wait. The scan above already covers the case
-    // where it came up in the meantime.
-    if (launchAttempted().load(std::memory_order_acquire))
-        return false;
-
-    std::lock_guard<std::mutex> lock(discoveryMutex());
-    if (launchAttempted().load(std::memory_order_acquire))
-        return false;
-
-    for (const auto& record : creation::services::SuiteProcessRegistry::EnumerateLiveProcesses())
+    // Readiness: the heartbeat is written and the service answers HTTP.
+    while (remainingMs() > 0)
     {
-        if (record.appId == kServiceAppId && record.httpPort > 0)
+        if (findLiveService(record) && serviceAnswers(record.httpPort, juce::jmin(1000, juce::jmax(100, remainingMs()))))
         {
-            httpPort_ = record.httpPort;
-            serviceProtocol_ = record.serviceProtocol;
-            serviceVersion_ = record.serviceVersion;
-            return true;
+            lastLaunchFailureMs().store(0, std::memory_order_release);
+            return use(record);
         }
+        juce::Thread::sleep(100);
     }
 
-    launchAttempted().store(true, std::memory_order_release);
-
-    const auto serviceExe = findServiceExecutable();
-    if (! serviceExe.existsAsFile())
-        return false;
-
-    juce::ChildProcess launcher;
-    if (! launcher.start(serviceExe.getFullPathName()))
-        return false;
-
-    const auto deadline = juce::Time::getCurrentTime() + juce::RelativeTime::milliseconds(timeoutMs);
-    while (juce::Time::getCurrentTime() < deadline)
-    {
-        for (const auto& record : creation::services::SuiteProcessRegistry::EnumerateLiveProcesses())
-        {
-            if (record.appId == kServiceAppId && record.httpPort > 0)
-            {
-                httpPort_ = record.httpPort;
-            serviceProtocol_ = record.serviceProtocol;
-            serviceVersion_ = record.serviceVersion;
-                return true;
-            }
-        }
-        juce::Thread::sleep(200);
-    }
-
+    lastLaunchFailureMs().store(juce::jmax<juce::uint32>(1, juce::Time::getMillisecondCounter()), std::memory_order_release);
     return false;
 }
 
@@ -242,6 +363,55 @@ bool SuiteVfsServiceClient::listEntries(juce::StringArray& outPaths) const
     for (const auto& entry : *array)
         outPaths.add(entry.toString());
 
+    return true;
+}
+
+bool SuiteVfsServiceClient::registerApp(const juce::var& record) const
+{
+    if (httpPort_ <= 0)
+        return false;
+    const auto json = juce::JSON::toString(record, false);
+    const juce::MemoryBlock data(json.toRawUTF8(), json.getNumBytesAsUTF8());
+    int statusCode = 0;
+    auto stream = baseUrl("/suite/apps/register").withPOSTData(data).createInputStream(
+        juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
+            .withHttpRequestCmd("POST")
+            .withConnectionTimeoutMs(5000)
+            .withExtraHeaders("Content-Type: application/json\r\n")
+            .withStatusCode(&statusCode));
+    return stream != nullptr && statusCode == 200;
+}
+
+bool SuiteVfsServiceClient::deregisterApp(const juce::String& app, const juce::String& instance) const
+{
+    if (httpPort_ <= 0)
+        return false;
+    int statusCode = 0;
+    auto stream = baseUrl("/suite/apps?app=" + juce::URL::addEscapeChars(app, true) + "&instance=" + juce::URL::addEscapeChars(instance, true))
+        .createInputStream(juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
+            .withHttpRequestCmd("DELETE")
+            .withConnectionTimeoutMs(5000)
+            .withStatusCode(&statusCode));
+    return stream != nullptr && statusCode == 200;
+}
+
+bool SuiteVfsServiceClient::listApps(juce::Array<juce::var>& outApps) const
+{
+    outApps.clear();
+    if (httpPort_ <= 0)
+        return false;
+    int statusCode = 0;
+    auto stream = baseUrl("/suite/apps").createInputStream(
+        juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
+            .withConnectionTimeoutMs(5000)
+            .withStatusCode(&statusCode));
+    if (stream == nullptr || statusCode != 200)
+        return false;
+    const auto parsed = juce::JSON::parse(stream->readEntireStreamAsString());
+    const auto* array = parsed.getArray();
+    if (array == nullptr)
+        return false;
+    outApps = *array;
     return true;
 }
 

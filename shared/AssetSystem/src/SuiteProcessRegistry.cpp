@@ -183,6 +183,11 @@ juce::File SuiteProcessRegistration::RegistrationFile() const
 }
 
 // The heartbeat file sits directly in the VFS root, next to vfs.bin - no folder of its own.
+juce::uint32 SuiteProcessRegistry::CurrentProcessId()
+{
+    return currentProcessId();
+}
+
 juce::File SuiteProcessRegistry::RegistryDirectory()
 {
     return getRegistryRootDirectory();
