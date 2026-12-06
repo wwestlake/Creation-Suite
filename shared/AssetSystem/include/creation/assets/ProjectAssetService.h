@@ -49,6 +49,17 @@ public:
                            AssetDescriptor& outDescriptor,
                            juce::String& errorMessage);
 
+    // importFile for bytes already in hand (a file read from the project VFS, say): sourceName is the
+    // file's name with its extension, origin is what externalSourcePath records unless options set it.
+    static bool importData(ProjectSession& session,
+                           const juce::MemoryBlock& data,
+                           const juce::String& sourceName,
+                           const juce::String& origin,
+                           juce::Time modifiedAt,
+                           const ImportOptions& options,
+                           AssetDescriptor& outDescriptor,
+                           juce::String& errorMessage);
+
     // Same shape as importFile, for tool-generated content that only ever exists in memory (a
     // serialized arrangement, patch, or node graph) -- never touches disk outside the project
     // itself. options.logicalPath is required (there's no source file to derive a default from).
@@ -64,6 +75,16 @@ public:
     static bool createNewVersion(ProjectSession& session,
                                  const AssetDescriptor& existingAsset,
                                  const juce::File& sourceFile,
+                                 const ImportOptions& overrides,
+                                 AssetDescriptor& outDescriptor,
+                                 juce::String& errorMessage);
+
+    // createNewVersion for bytes already in hand; origin becomes the remembered externalSourcePath.
+    static bool createNewVersion(ProjectSession& session,
+                                 const AssetDescriptor& existingAsset,
+                                 const juce::MemoryBlock& data,
+                                 const juce::String& origin,
+                                 juce::Time modifiedAt,
                                  const ImportOptions& overrides,
                                  AssetDescriptor& outDescriptor,
                                  juce::String& errorMessage);

@@ -19,18 +19,66 @@ juce::String slugifyFileName(const juce::String& value)
     return slug.trimCharactersAtStart("-").trimCharactersAtEnd("-");
 }
 
-juce::String buildDefaultLogicalPath(const juce::File& sourceFile, const creation::assets::ProjectAssetService::ImportOptions& options)
+juce::String nameWithoutExtension(const juce::String& sourceName)
+{
+    const auto dot = sourceName.lastIndexOfChar('.');
+    return dot > 0 ? sourceName.substring(0, dot) : sourceName;
+}
+
+juce::String buildDefaultLogicalPath(const juce::String& sourceName, const creation::assets::ProjectAssetService::ImportOptions& options)
 {
     const auto root = options.derivedFromVersionId.isNotEmpty()
                           ? juce::String(creation::assets::ProjectContainerPaths::derivedAssetRoot)
                           : juce::String(creation::assets::ProjectContainerPaths::sourceAssetRoot);
 
-    auto baseName = slugifyFileName(sourceFile.getFileNameWithoutExtension());
+    const auto dot = sourceName.lastIndexOfChar('.');
+    auto baseName = slugifyFileName(dot > 0 ? sourceName.substring(0, dot) : sourceName);
     if (baseName.isEmpty())
         baseName = juce::Uuid().toString().replaceCharacter('-', '_');
 
-    return root + baseName + sourceFile.getFileExtension();
+    return root + baseName + (dot > 0 ? sourceName.substring(dot) : juce::String());
 }
+
+// Fills a first-import descriptor from the options and the source's name, origin, size and time.
+// importFile and importData differ only in where the bytes come from.
+void fillImportDescriptor(creation::assets::AssetDescriptor& descriptor,
+                          const creation::assets::ProjectAssetService::ImportOptions& options,
+                          const juce::String& sourceName,
+                          const juce::String& origin,
+                          juce::int64 sizeBytes,
+                          juce::Time modifiedAt)
+{
+    if (descriptor.id.isEmpty())
+        descriptor.id = "asset:" + juce::Uuid().toString();
+    if (descriptor.version.isEmpty())
+        descriptor.version = "1";
+    if (descriptor.versionId.isEmpty())
+        descriptor.versionId = descriptor.id + "@1";
+
+    descriptor.kind = options.kind;
+    descriptor.displayName = options.displayName.isNotEmpty() ? options.displayName : nameWithoutExtension(sourceName);
+    descriptor.logicalPath = options.logicalPath.isNotEmpty() ? options.logicalPath : buildDefaultLogicalPath(sourceName, options);
+    descriptor.category = options.category;
+    descriptor.description = options.description;
+    descriptor.mediaType = options.mediaType;
+    descriptor.sourceApp = options.sourceApp;
+    descriptor.sourceTool = options.sourceTool;
+    descriptor.derivationKind = options.derivationKind;
+    descriptor.dependencies = options.dependencies;
+    descriptor.externalSourcePath = options.externalSourcePath.isNotEmpty() ? options.externalSourcePath : origin;
+    descriptor.importerId = options.importerId;
+    descriptor.importerVersion = options.importerVersion;
+    descriptor.importSettings = options.importSettings;
+    descriptor.tags = options.tags;
+    descriptor.originalAssetId = options.originalAssetId;
+    descriptor.derivedFromVersionId = options.derivedFromVersionId;
+    descriptor.fileSizeBytes = sizeBytes;
+    descriptor.modifiedAt = modifiedAt;
+    if (descriptor.createdAt == juce::Time())
+        descriptor.createdAt = descriptor.modifiedAt;
+    ++descriptor.revision;
+}
+
 
 juce::String nextVersionToken(const juce::String& version, int fallbackRevision)
 {
@@ -65,40 +113,35 @@ bool ProjectAssetService::importFile(ProjectSession& session,
     }
 
     auto descriptor = outDescriptor;
-    if (descriptor.id.isEmpty())
-        descriptor.id = "asset:" + juce::Uuid().toString();
-    if (descriptor.version.isEmpty())
-        descriptor.version = "1";
-    if (descriptor.versionId.isEmpty())
-        descriptor.versionId = descriptor.id + "@1";
-
-    descriptor.kind = options.kind;
-    descriptor.displayName = options.displayName.isNotEmpty() ? options.displayName : sourceFile.getFileNameWithoutExtension();
-    descriptor.logicalPath = options.logicalPath.isNotEmpty() ? options.logicalPath : buildDefaultLogicalPath(sourceFile, options);
-    descriptor.category = options.category;
-    descriptor.description = options.description;
-    descriptor.mediaType = options.mediaType;
-    descriptor.sourceApp = options.sourceApp;
-    descriptor.sourceTool = options.sourceTool;
-    descriptor.derivationKind = options.derivationKind;
-    descriptor.dependencies = options.dependencies;
-    descriptor.externalSourcePath = options.externalSourcePath.isNotEmpty()
-                                        ? options.externalSourcePath
-                                        : sourceFile.getFullPathName();
-    descriptor.importerId = options.importerId;
-    descriptor.importerVersion = options.importerVersion;
-    descriptor.importSettings = options.importSettings;
-    descriptor.tags = options.tags;
-    descriptor.originalAssetId = options.originalAssetId;
-    descriptor.derivedFromVersionId = options.derivedFromVersionId;
-    descriptor.fileSizeBytes = sourceFile.getSize();
-    descriptor.modifiedAt = sourceFile.getLastModificationTime();
-    if (descriptor.createdAt == juce::Time())
-        descriptor.createdAt = descriptor.modifiedAt;
-    ++descriptor.revision;
+    fillImportDescriptor(descriptor, options, sourceFile.getFileName(), sourceFile.getFullPathName(),
+                         sourceFile.getSize(), sourceFile.getLastModificationTime());
 
     if (! session.writeEntryFromFile(descriptor.logicalPath, sourceFile, errorMessage, options.compressionLevel))
         return false;
+
+    session.upsertAssetDescriptor(descriptor);
+    outDescriptor = descriptor;
+    return true;
+}
+
+bool ProjectAssetService::importData(ProjectSession& session,
+                                     const juce::MemoryBlock& data,
+                                     const juce::String& sourceName,
+                                     const juce::String& origin,
+                                     juce::Time modifiedAt,
+                                     const ImportOptions& options,
+                                     AssetDescriptor& outDescriptor,
+                                     juce::String& errorMessage)
+{
+    auto descriptor = outDescriptor;
+    fillImportDescriptor(descriptor, options, sourceName, origin, static_cast<juce::int64>(data.getSize()), modifiedAt);
+
+    if (! session.writeEntry(descriptor.logicalPath, data, modifiedAt, options.compressionLevel))
+    {
+        errorMessage = session.getLastWriteError().isNotEmpty() ? session.getLastWriteError()
+                                                                : "Could not write " + sourceName + " into the project.";
+        return false;
+    }
 
     session.upsertAssetDescriptor(descriptor);
     outDescriptor = descriptor;
@@ -168,13 +211,17 @@ bool ProjectAssetService::saveGeneratedAsset(ProjectSession& session,
     return true;
 }
 
-bool ProjectAssetService::createNewVersion(ProjectSession& session,
-                                           const AssetDescriptor& existingAsset,
-                                           const juce::File& sourceFile,
-                                           const ImportOptions& overrides,
-                                           AssetDescriptor& outDescriptor,
-                                           juce::String& errorMessage)
+} // namespace creation::assets
+
+namespace
 {
+creation::assets::AssetDescriptor nextVersionDescriptor(const creation::assets::AssetDescriptor& existingAsset,
+                                                        const creation::assets::ProjectAssetService::ImportOptions& overrides,
+                                                        const juce::String& origin,
+                                                        juce::int64 sizeBytes,
+                                                        juce::Time modifiedAt)
+{
+    using namespace creation::assets;
     AssetDescriptor descriptor = existingAsset;
     descriptor.version = nextVersionToken(existingAsset.version, existingAsset.revision);
     descriptor.versionId = existingAsset.id + "@" + descriptor.version;
@@ -191,7 +238,7 @@ bool ProjectAssetService::createNewVersion(ProjectSession& session,
     descriptor.dependencies = overrides.dependencies.isEmpty() ? existingAsset.dependencies : overrides.dependencies;
     // Reimporting always updates the remembered source to whatever file was actually just
     // read -- this is how a relocate (the file had moved) sticks for the next reimport.
-    descriptor.externalSourcePath = sourceFile.getFullPathName();
+    descriptor.externalSourcePath = origin;
     descriptor.importerId = overrides.importerId.isNotEmpty() ? overrides.importerId : existingAsset.importerId;
     descriptor.importerVersion = overrides.importerVersion.isNotEmpty() ? overrides.importerVersion : existingAsset.importerVersion;
     descriptor.importSettings = overrides.importSettings.isNotEmpty() ? overrides.importSettings : existingAsset.importSettings;
@@ -200,11 +247,49 @@ bool ProjectAssetService::createNewVersion(ProjectSession& session,
     descriptor.originalAssetId = existingAsset.originalAssetId.isNotEmpty() ? existingAsset.originalAssetId : existingAsset.id;
     descriptor.derivedFromVersionId = existingAsset.versionId;
     descriptor.revision = existingAsset.revision + 1;
-    descriptor.modifiedAt = sourceFile.getLastModificationTime();
-    descriptor.fileSizeBytes = sourceFile.getSize();
+    descriptor.modifiedAt = modifiedAt;
+    descriptor.fileSizeBytes = sizeBytes;
 
+    return descriptor;
+}
+} // namespace
+
+namespace creation::assets
+{
+bool ProjectAssetService::createNewVersion(ProjectSession& session,
+                                           const AssetDescriptor& existingAsset,
+                                           const juce::File& sourceFile,
+                                           const ImportOptions& overrides,
+                                           AssetDescriptor& outDescriptor,
+                                           juce::String& errorMessage)
+{
+    const auto descriptor = nextVersionDescriptor(existingAsset, overrides, sourceFile.getFullPathName(),
+                                                  sourceFile.getSize(), sourceFile.getLastModificationTime());
     if (! session.writeEntryFromFile(descriptor.logicalPath, sourceFile, errorMessage, overrides.compressionLevel))
         return false;
+
+    session.upsertAssetDescriptor(descriptor);
+    outDescriptor = descriptor;
+    return true;
+}
+
+bool ProjectAssetService::createNewVersion(ProjectSession& session,
+                                           const AssetDescriptor& existingAsset,
+                                           const juce::MemoryBlock& data,
+                                           const juce::String& origin,
+                                           juce::Time modifiedAt,
+                                           const ImportOptions& overrides,
+                                           AssetDescriptor& outDescriptor,
+                                           juce::String& errorMessage)
+{
+    const auto descriptor = nextVersionDescriptor(existingAsset, overrides, origin,
+                                                  static_cast<juce::int64>(data.getSize()), modifiedAt);
+    if (! session.writeEntry(descriptor.logicalPath, data, modifiedAt, overrides.compressionLevel))
+    {
+        errorMessage = session.getLastWriteError().isNotEmpty() ? session.getLastWriteError()
+                                                                : "Could not write the new version into the project.";
+        return false;
+    }
 
     session.upsertAssetDescriptor(descriptor);
     outDescriptor = descriptor;
