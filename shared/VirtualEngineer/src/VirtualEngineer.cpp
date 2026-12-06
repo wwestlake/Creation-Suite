@@ -312,8 +312,13 @@ void recordRun(const juce::String& projectId, const juce::var& details)
     juce::Array<juce::var> runs;
     juce::MemoryBlock stored;
     if (client.readProjectEntry(projectId, "Agent/runs.json", stored))
-        if (const auto* list = juce::JSON::parse(stored.toString()).getProperty("runs", {}).getArray())
+    {
+        // Keep the parsed document alive while its array is copied: a pointer into a temporary var dangles (this crashed
+        // every app on its second engineer request, once runs.json existed).
+        const auto parsed = juce::JSON::parse(stored.toString());
+        if (const auto* list = parsed.getProperty("runs", {}).getArray())
             runs = *list;
+    }
     runs.add(details);
     while (runs.size() > 50)
         runs.remove(0);
