@@ -127,17 +127,19 @@ void PluginRuntime::unload(const std::string& key)
     if (found == plugins.end())
         return;
 
+    // `key` may be the map's own key (unloadAll passes plugins.begin()->first): finish with it before its node is erased.
+    errors.erase(key);
     frust_plugin_call_on_unload(found->second);
     frust_plugin_unload(found->second);
     plugins.erase(found);
-    errors.erase(key);
 }
 
 void PluginRuntime::unloadAll()
 {
     while (!plugins.empty())
     {
-        unload(plugins.begin()->first);
+        const std::string key = plugins.begin()->first;   // a copy: unload erases the node that owns the original
+        unload(key);
     }
     errors.clear();
 }
