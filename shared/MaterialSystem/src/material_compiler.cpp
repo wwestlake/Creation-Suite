@@ -105,13 +105,18 @@ constexpr const char* kNormalFromHeightFunction =
     "    return normalize(N - strength * surfaceGrad);\n"
     "}\n";
 
-// Layer sets and triplanar projection. The host interpolates the geometry's per-vertex (id, weight) pairs into one
-// weight per layer (8 layers, two vec4s) because ids cannot be interpolated; these helpers read those weights.
+// Layer sets and triplanar projection. The host interpolates per-vertex (id, weight) pairs into up to 16 per-mesh
+// active layer slots (four vec4s), each mapped through uLayerPalette[slot] to up to 64 Texture2DArray slices (0..63).
+// When uUseLayerPalette == 0 (legacy/default), slots map identically to layers 0..15 (keeping layers 0..7 bit-identical).
 // Gradients are taken once per projection, outside any branch, so texture mip selection stays valid.
 constexpr const char* kLayerPrologue =
     "#define CE_USES_VERTEX_LAYERS\n"
     "vec4 vertexLayerWeights0 = vec4(0.0f);\n"
     "vec4 vertexLayerWeights1 = vec4(0.0f);\n"
+    "vec4 vertexLayerWeights2 = vec4(0.0f);\n"
+    "vec4 vertexLayerWeights3 = vec4(0.0f);\n"
+    "uniform int uUseLayerPalette;\n"
+    "uniform int uLayerPalette[16];\n"
     // Derivatives exist only in the fragment stage; the vertex stage compiles the same text, so it samples mip 0.
     "#ifdef CE_VERTEX_STAGE\n"
     "vec2 LayerDx(vec2 v) { return vec2(0.0f); }\n"
@@ -122,16 +127,24 @@ constexpr const char* kLayerPrologue =
     "#endif\n";
 
 constexpr const char* kLayerSampleFunctions =
+    "float ResolveLayerIndex(int slot) {\n"
+    "    return float(uUseLayerPalette != 0 ? uLayerPalette[slot] : slot);\n"
+    "}\n"
     "vec3 SampleLayerSetGrad(sampler2DArray layerSet, vec2 uv, vec2 dx, vec2 dy, float layer) {\n"
     "    if (layer >= 0.0f) return textureGrad(layerSet, vec3(uv, layer), dx, dy).rgb;\n"
-    "    float total = dot(vertexLayerWeights0, vec4(1.0f)) + dot(vertexLayerWeights1, vec4(1.0f));\n"
+    "    float total = dot(vertexLayerWeights0, vec4(1.0f)) + dot(vertexLayerWeights1, vec4(1.0f))\n"
+    "                + dot(vertexLayerWeights2, vec4(1.0f)) + dot(vertexLayerWeights3, vec4(1.0f));\n"
     "    if (total <= 0.0f) return textureGrad(layerSet, vec3(uv, 0.0f), dx, dy).rgb;\n"
     "    vec3 color = vec3(0.0f);\n"
     "    for (int i = 0; i < 4; ++i) {\n"
     "        float a = vertexLayerWeights0[i];\n"
     "        float b = vertexLayerWeights1[i];\n"
-    "        if (a > 0.0f) color += a * textureGrad(layerSet, vec3(uv, float(i)), dx, dy).rgb;\n"
-    "        if (b > 0.0f) color += b * textureGrad(layerSet, vec3(uv, float(i + 4)), dx, dy).rgb;\n"
+    "        float c = vertexLayerWeights2[i];\n"
+    "        float d = vertexLayerWeights3[i];\n"
+    "        if (a > 0.0f) color += a * textureGrad(layerSet, vec3(uv, ResolveLayerIndex(i)), dx, dy).rgb;\n"
+    "        if (b > 0.0f) color += b * textureGrad(layerSet, vec3(uv, ResolveLayerIndex(i + 4)), dx, dy).rgb;\n"
+    "        if (c > 0.0f) color += c * textureGrad(layerSet, vec3(uv, ResolveLayerIndex(i + 8)), dx, dy).rgb;\n"
+    "        if (d > 0.0f) color += d * textureGrad(layerSet, vec3(uv, ResolveLayerIndex(i + 12)), dx, dy).rgb;\n"
     "    }\n"
     "    return color / total;\n"
     "}\n"
