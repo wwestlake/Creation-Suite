@@ -1,31 +1,145 @@
-# Outstanding Pull Request Reconciliation and Mandatory Reporting
+# Engineering Order — Outstanding Pull Request Reconciliation and Mandatory Reporting
 
-- **Date** December 15, 2026
-- **From** Chief Engineer — Magenta26
-- **Authority** Executive Director
-- **Priority** Immediate
+- **From:** Chief Engineer — Magenta26
+- **Authority:** Executive Director
+- **Date:** December 15, 2026
+- **Priority:** Immediate
 
-## Engineering order
+## 1. Objective
 
-Reconcile all outstanding pull requests across Djehuti, Creation and supporting repositories, including FRust. For each open PR, inspect current repository contents to determine whether the changes are still needed, already incorporated, conflict-free, in need of conflict resolution, dependent on other PRs or obsolete. Age alone is insufficient evidence of obsolescence.
+Reconcile all outstanding pull requests across the Djehuti Suite and its supporting repositories.
 
-Prepare valid PRs for integration, determine their dependency and merge sequence, and document evidence for closing obsolete or superseded PRs. Identify the submodule and shared-library dependencies, rebuilds and distribution updates. The original order required explicit Executive Director approval before merging or closing PRs. The authorization below supersedes that restriction for the existing backlog.
+The Executive Director has repeatedly directed that pull requests requiring attention be prominently communicated. Despite this instruction, numerous pull requests remain open without adequate notification or resolution.
 
-## Supplemental engineering order
+This must be corrected.
 
-The Executive Director authorizes resolution of all PRs outstanding at the time of this order. Compare each with its current target. Resolve conflicts while preserving valid subsequent development. Merge necessary changes in dependency order and close verified superseded, redundant or obsolete PRs. Run regression tests, update dependent submodule pointers, rebuild affected applications, shared libraries and distributions, and verify the builds contain the integrated changes.
+## 2. Outstanding Pull Request Audit
 
-The completion target is **zero unresolved pull requests**. Check the final count directly on GitHub. Report merged and closed PRs, blockers that require Executive Director intervention, and rebuild and verification results. This assignment excludes unrelated feature development and unrelated repositories. Future development follows the established Executive Director merge approval policy.
+Survey all Djehuti, Creation and supporting repositories, including FRust.
 
-## Standing reporting requirement
+For every open pull request, determine:
 
-Every engineering status, progress, completion and handoff report with open pull requests in scope must start with **ACTION REQUIRED — OUTSTANDING PULL REQUESTS**. Check GitHub before reporting. List every outstanding PR by repository and number with a clickable GitHub link, its purpose, merge readiness, the Executive Director action required, and any dependencies or merge sequence. Repeat the complete notice in each report while the PRs remain open, including previously reported PRs. This applies across Djehuti Suite, Creation applications, games and supporting repositories, including FrustLang.
+- Whether its changes remain necessary.
+- Whether its changes have already been incorporated through subsequent development.
+- Whether it can be merged without conflicts.
+- Whether it requires conflict resolution.
+- Whether it depends on another pull request.
+- Whether it is obsolete and should be closed.
 
-The December 15, 2026 reconciliation order authorizes merging and closing the backlog outstanding at the time of that order. Subsequent PRs follow the established Executive Director approval policy and repository protections.
+Verify these conclusions against the actual repository contents.
 
-Record this standing requirement in the Suite instructions, order register and handoffs so it survives personnel changes and session resets.
+Do not assume that an old pull request is obsolete simply because subsequent development has occurred.
 
-## Attachment A — initial GitHub inventory
+## 3. Reconciliation
+
+Prepare outstanding valid pull requests for integration. Identify the correct dependency and merge sequence.
+
+Present obsolete or superseded pull requests for closure with supporting evidence.
+
+Identify any submodule updates, shared-library dependencies, rebuilds or distribution updates required following integration.
+
+Do not merge or close pull requests without explicit Executive Director authorization.
+
+## 4. Mandatory Pull Request Notification
+
+Effective immediately, every engineering status report, progress report, completion report and handoff containing outstanding pull requests shall prominently begin with:
+
+# ACTION REQUIRED — OUTSTANDING PULL REQUESTS
+
+For every outstanding pull request, provide:
+
+- Repository name and PR number.
+- Clickable GitHub link.
+- Purpose of the changes.
+- Merge readiness.
+- Required Executive Director action.
+- Dependencies and required merge sequence, where applicable.
+
+This notification is mandatory **every time a report is issued while pull requests remain outstanding**, regardless of whether those pull requests were previously reported.
+
+Do not bury notifications in implementation summaries, technical reports, documentation files or concluding remarks.
+
+Previous notification does not satisfy the requirement for subsequent reports.
+
+## 5. Persistent Engineering Records
+
+Record this standing requirement in the existing engineering instructions, order register and handoff documentation so that it survives conversation resets, context compaction and changes in engineering personnel.
+
+Apply this requirement across all Djehuti Suite development projects.
+
+## 6. Completion
+
+Return a consolidated accounting of all outstanding pull requests, recommended dispositions and required Executive Director actions.
+
+Do not undertake unrelated feature development under this order.
+
+# Supplemental Engineering Order — Resolve ALL Outstanding Pull Requests
+
+- **From:** Chief Engineer — Magenta26
+- **Authority:** Executive Director
+- **Date:** December 15, 2026
+- **Priority:** Immediate
+
+## 1. Authorization
+
+The Executive Director hereby authorizes the resolution of **ALL currently outstanding pull requests** across the Djehuti Suite and its supporting repositories, including FRust.
+
+This authorization supersedes the merge and closure restrictions contained in the preceding reconciliation order for the existing PR backlog.
+
+## 2. Required Action
+
+For every outstanding pull request:
+
+- Review its changes against the current target branch.
+- Resolve merge conflicts properly, preserving valid subsequent development.
+- Merge all valid, necessary changes in dependency order.
+- Close superseded, redundant or obsolete pull requests after verifying their disposition.
+- Perform necessary regression testing.
+- Update dependent submodule references.
+- Rebuild affected applications, shared libraries and distributions.
+- Verify that integrated changes are present in the appropriate builds.
+
+Do not blindly merge old branches or discard valid functionality.
+
+## 3. Completion Requirement
+
+The objective is **ZERO unresolved pull requests** across the Djehuti ecosystem.
+
+Do not merely produce another audit or list of recommendations. Execute the reconciliation, merges and closures.
+
+If a PR cannot be safely resolved, prominently report the specific blocker requiring Executive Director intervention.
+
+## 4. Final Accounting
+
+Report every PR disposition, with clickable GitHub links, including:
+
+- Merged.
+- Closed as superseded or obsolete.
+- Unresolved due to a specific blocker.
+
+Report completed rebuilds and verification results.
+
+## 5. Standing Reporting Requirement
+
+Every future status report must prominently begin with **ACTION REQUIRED — OUTSTANDING PULL REQUESTS** whenever any PR requires Executive Director attention.
+
+Repeat the notification in every subsequent report until the PR is resolved.
+
+This is a mandatory standing engineering instruction.
+
+## 6. Authorization Boundary
+
+The merge and closure authorization in this order applies to the existing outstanding PR backlog. Future development returns to the established Executive Director merge approval policy.
+
+Archive this order and update the persistent engineering records.
+
+**End of Order**
+
+# Attachment A — Outstanding Pull Request Inventory
+
+**December 15, 2026**
+
+The following 22 outstanding pull requests have been identified through GitHub queries.
 
 ### Creation-Engine — 8 PRs
 
@@ -70,4 +184,16 @@ Record this standing requirement in the Suite instructions, order register and h
 
 - [#1](https://github.com/wwestlake/djehuti-research/pull/1) — Windows Release build pipeline
 
-The 22 listed PRs are a starting inventory. Search GitHub independently for other in-scope PRs and determine the integration order from the repositories.
+**Total: 22 outstanding PRs across seven repositories.**
+
+This inventory is the starting point, not a limitation of the order. Independently query GitHub for additional outstanding Djehuti-related PRs.
+
+Resolve every outstanding PR under the authorization already granted. Determine dependency order independently; the listing order above is not a merge sequence.
+
+Verify the final outstanding PR count directly against GitHub.
+
+**Target: ZERO unresolved PRs.**
+
+Do not modify unrelated repositories.
+
+**End of Attachment**
