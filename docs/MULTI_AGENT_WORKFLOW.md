@@ -1,5 +1,13 @@
 # Creation Suite Shared LLM Workspace
 
+## Standing pull request reporting in handoffs
+
+Every engineering status, progress, completion and handoff report with open pull requests in scope must start with **ACTION REQUIRED — OUTSTANDING PULL REQUESTS**. Check GitHub before reporting. List every outstanding PR by repository and number with a clickable GitHub link, its purpose, merge readiness, the Executive Director action required, and any dependencies or merge sequence. Repeat the complete notice in each report while the PRs remain open, including previously reported PRs. This applies across Djehuti Suite, Creation applications, games and supporting repositories, including FrustLang.
+
+The December 15, 2026 reconciliation order authorizes merging and closing the backlog outstanding at the time of that order. Subsequent PRs follow the established Executive Director approval policy and repository protections.
+
+See the [archived engineering order](2026-12-15_Outstanding_PR_Reconciliation.md).
+
 Updated October 17, 2026, by the owner's shared-workspace decision.
 
 ## Shared location
@@ -8,11 +16,9 @@ Every LLM uses `D:\CreationSuite-Workspaces\DjehutiSuite`. The umbrella contains
 
 This replaces the July policy of separate worktrees and the later per-LLM clone/bin arrangement. The machine-wide architecture briefing is `D:\CreationSuite-Workspaces\LLM_ARCHITECTURE_BRIEFING.md`; the location inventory is `D:\CreationSuite-Workspaces\DRIVE_REPOSITORY_MAP.md`.
 
-## Current authority and review boundary (October 25, 2026)
+## Current authority and review boundary
 
-Codex is the Executive Director's designated working agent for the entire Suite
-repository structure until reassigned. No ownership negotiations or LLM handoffs
-are required under that assignment. Existing unfinished work must be preserved.
+The Executive Director assigns one working agent per repository. Confirm the current assignment before editing, and preserve unfinished work.
 
 Use clean integrated `master`, then a fresh task-specific branch. Implement and
 test, commit and open a PR to `master` for Executive Director review/merge. Do not
