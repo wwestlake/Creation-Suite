@@ -1,5 +1,13 @@
 # Agent Instructions
 
+## Standing pull request reporting requirement (December 15, 2026)
+
+Every engineering status, progress, completion and handoff report with open pull requests in scope must start with **ACTION REQUIRED — OUTSTANDING PULL REQUESTS**. Check GitHub before reporting. List every outstanding PR by repository and number with a clickable GitHub link, its purpose, merge readiness, the Executive Director action required, and any dependencies or merge sequence. Repeat the complete notice in each report while the PRs remain open, including previously reported PRs. This applies across Djehuti Suite, Creation applications, games and supporting repositories, including FrustLang.
+
+The December 15, 2026 reconciliation order authorizes merging and closing the backlog outstanding at the time of that order. Subsequent PRs follow the established Executive Director approval policy and repository protections.
+
+See the [archived engineering order](docs/2026-12-15_Outstanding_PR_Reconciliation.md).
+
 ## Repository ownership and agent assignment policy (permanent; updated November 7, 2026)
 
 The Executive Director owns and controls all repositories, and assigns agents per-repository rather than once for the whole suite:
@@ -14,10 +22,7 @@ The Executive Director owns and controls all repositories, and assigns agents pe
 
 This permanently supersedes the prior "Codex is the designated working agent for the entire Creation Suite structure... until the Executive Director reassigns it" language. Current per-repository assignments are tracked by the Executive Director, not fixed in this file — if a repository's current assignee is unclear, ask the Executive Director rather than assuming.
 
-All owned repositories use `master` as their primary branch. Start a task from
-clean, integrated `master` on a fresh task-specific branch. Preserve unfinished
-work. Complete implementation and appropriate tests, commit and publish a PR to
-`master` for the Executive Director's review/merge. Required reviews/checks must
+Start a task from the repository's integrated default branch on a fresh, task-specific branch. Preserve unfinished work. Complete implementation and appropriate tests, then commit and publish a PR to the default branch for the Executive Director's review and merge. Required reviews/checks must
 not be bypassed. After an actual merge, remove the completed branch, integrate
 dependent gitlink updates through PRs, and verify clean repository states.
 An open PR is ready for review, not integrated work.
@@ -280,6 +285,7 @@ This file is a MAP, not a manual — it tells you which document governs a given
 - Suite platform architecture → [docs/SUITE_PLATFORM_ARCHITECTURE.md](docs/SUITE_PLATFORM_ARCHITECTURE.md), [docs/architecture/Suite-Architecture.md](docs/architecture/Suite-Architecture.md)
 - Suite authored-control / trigger boundary → [docs/architecture/Suite-Control-Boundary-Plan.md](docs/architecture/Suite-Control-Boundary-Plan.md)
 - Shared project model (one project = one VFS, any app opens it, no import/export between suite apps) → [docs/architecture/Suite-Shared-Project-Model.md](docs/architecture/Suite-Shared-Project-Model.md) — read before any cross-app project/asset work; corrects the "cross-app import" framing that used to appear elsewhere in this index.
+- Station/Movie shared-project opening, catalog resolution and safe saves → [docs/architecture/Station-Movie-Shared-Project-Order-1.md](docs/architecture/Station-Movie-Shared-Project-Order-1.md).
 - Real-time collaboration (DCC-over-the-internet, LagDaemon.com broker/P2P) → [docs/architecture/Suite-Realtime-Collaboration-Plan.md](docs/architecture/Suite-Realtime-Collaboration-Plan.md) — quick-capture spec, not yet filed as issues; larger/harder to scope than most docs here, review before breaking into milestones.
 - Suite Agent Loop (Virtual Engineer orchestration: perceive/reason/act/observe/verify, built on SuiteContextEngine + set_state) → [docs/architecture/Suite-Agent-Loop-Plan.md](docs/architecture/Suite-Agent-Loop-Plan.md) — quick-capture spec, not yet filed as issues.
 - Shared-library extraction plan/status → [docs/SHARED_EXTRACTION_PLAN.md](docs/SHARED_EXTRACTION_PLAN.md), [docs/SHARED_INFRASTRUCTURE_AUDIT_2026-07-28.md](docs/SHARED_INFRASTRUCTURE_AUDIT_2026-07-28.md)

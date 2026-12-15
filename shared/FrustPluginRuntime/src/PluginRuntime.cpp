@@ -1,10 +1,13 @@
 #include "creation/frust/PluginRuntime.h"
 
+#include "creation/frust/PanicGuard.h"
+
 namespace creation::frust
 {
 PluginRuntime::PluginRuntime(std::string applicationIdentity)
 {
     frust_plugin_host_set_application_identity(applicationIdentity.c_str());
+    InstallPanicSupport();
 }
 
 PluginRuntime::~PluginRuntime()

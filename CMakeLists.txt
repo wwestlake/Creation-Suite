@@ -14,3 +14,4 @@ endif()
 
 add_subdirectory("${JUCE_DIR}" juce)
 add_subdirectory(shared)
+add_subdirectory(services/VfsService)

@@ -197,9 +197,48 @@ void RegisterMaterialNodeTypes(ns::NodeTypeRegistry& registry)
                                   {"uv", {ns::PinKind::Data, ns::DataType::Vec2}, {}}},
                        .outputs = {{"color", {ns::PinKind::Data, ns::DataType::Color}, {}}},
                        .displayName = "Texture Sample", .category = "Texture",
-                       .description = "texture is an absolute file path (e.g. C:/art/rock.png), resolved into a "
-                                      "real GPU texture when the graph compiles -- no asset picker or "
-                                      "drag-and-drop yet, type the path directly."});
+                       .description = "texture is a project texture asset, written asset:<id> (the Materials panel's "
+                                      "Use texture button fills it in). A file path is not accepted: the "
+                                      "graph is saved in the project and must load wherever the game runs."});
+
+    // Layer sets: one texture array built from a ';'-separated list of texture asset references (one per layer, resampled to the
+    // first layer's size). A layer index below 0 means "blend by the geometry's per-vertex material weights".
+    registry.Register({.typeName = "material.texture.layersample", .domain = ns::Domain::Material,
+                       .inputs = {{"layers", {ns::PinKind::Data, ns::DataType::Texture}, std::string("")},
+                                  {"uv", {ns::PinKind::Data, ns::DataType::Vec2}, {}},
+                                  {"layer", {ns::PinKind::Data, ns::DataType::Float}, -1.0f}},
+                       .outputs = {{"color", {ns::PinKind::Data, ns::DataType::Color}, {}}},
+                       .displayName = "Layer Texture Sample", .category = "Texture",
+                       .description = "Samples a texture array. layers is a ';'-separated list of project texture assets "
+                                      "(asset:<id>), one per layer. A layer of 0 or more picks that layer; below 0 (the default) blends the "
+                                      "layers by the geometry's per-vertex material weights (see Vertex Material Blend). "
+                                      "Up to 64 layers; per-vertex blending addresses the first 8."});
+    registry.Register({.typeName = "material.texture.triplanar", .domain = ns::Domain::Material,
+                       .inputs = {{"layers", {ns::PinKind::Data, ns::DataType::Texture}, std::string("")},
+                                  {"position", {ns::PinKind::Data, ns::DataType::Color}, ns::Vec3Default{}},
+                                  {"normal", {ns::PinKind::Data, ns::DataType::Color}, ns::Vec3Default{}},
+                                  {"scale", {ns::PinKind::Data, ns::DataType::Float}, 0.25f},
+                                  {"sharpness", {ns::PinKind::Data, ns::DataType::Float}, 4.0f},
+                                  {"layer", {ns::PinKind::Data, ns::DataType::Float}, -1.0f}},
+                       .outputs = {{"color", {ns::PinKind::Data, ns::DataType::Color}, {}}},
+                       .displayName = "Triplanar Sample", .category = "Texture",
+                       .description = "Projects a texture array along the three world axes and blends by the surface "
+                                      "normal, so a surface needs no UVs. Unconnected position and normal use the "
+                                      "surface's own world position and normal. scale is repeats per world unit; "
+                                      "sharpness narrows the blend between projections. layer works as in Layer "
+                                      "Texture Sample."});
+
+    // --- Vertex data ---
+    {
+        ns::NodeTypeDescriptor blend{.typeName = "material.vertexblend", .domain = ns::Domain::Material,
+                                 .displayName = "Vertex Material Blend", .category = "Coordinates",
+                                 .description = "The geometry's per-vertex material weights, interpolated across each "
+                                                "triangle: output layerN is how much of layer N the surface has here. "
+                                                "Geometry with no blend data reads layer0 = 1."};
+        for (int layer = 0; layer < 8; ++layer)
+            blend.outputs.push_back({"layer" + std::to_string(layer), {ns::PinKind::Data, ns::DataType::Float}, {}});
+        registry.Register(std::move(blend));
+    }
 
     // --- Output ---
     registry.Register({.typeName = "material.surface.output", .domain = ns::Domain::Material,

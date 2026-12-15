@@ -1,4 +1,4 @@
-#include "creation/suite/SuiteStoragePaths.h"
+﻿#include "creation/suite/SuiteStoragePaths.h"
 #include "creation/suite/SuiteSettings.h"
 
 namespace creation::suite
@@ -26,7 +26,6 @@ juce::var createJsonObject(const creation::suite::SuiteSettings& settings)
 {
     auto* object = new juce::DynamicObject();
     object->setProperty("suiteVfsRoot", settings.suiteVfsRoot);
-    object->setProperty("suiteExecutablesRoot", settings.suiteExecutablesRoot);
     return juce::var(object);
 }
 
@@ -65,7 +64,6 @@ SuiteSettings SuiteSettingsStore::load(juce::String& errorMessage) const
     }
 
     assignIfPresent(parsed, "suiteVfsRoot", settings.suiteVfsRoot);
-    assignIfPresent(parsed, "suiteExecutablesRoot", settings.suiteExecutablesRoot);
     return settings;
 }
 
@@ -105,44 +103,7 @@ SuiteSettings SuiteSettingsStore::makeDefaultSettings() const
     // that pointer is saved on the OS filesystem; until then suiteVfsRoot stays empty and the suite asks for it. A
     // built-in default would silently put the whole VFS - projects, caches, everything - on the system drive.
     SuiteSettings settings;
-    // Was hardcoded to "codex-{debug,release}-bin" regardless of which
-    // agent's build was actually running -- every agent that never
-    // explicitly overrides this in suite-settings.json silently tried to
-    // launch/discover Codex's VFS service instead of its own, which is
-    // exactly what caused Djehuti Station to hang indefinitely on startup:
-    // whatever state Codex's own bin directory/service happened to be in
-    // (stale, locked, mid-rebuild by Codex's own session) determined
-    // whether every OTHER agent's app could even start.
-    //
-    // The build already copies each agent's own executables into its own
-    // <agent>-{debug,release}-bin directory (see
-    // creation_suite_get_shared_bin_dir/creation_suite_add_shared_bin_copy
-    // in CreationSuiteBuildSettings.cmake) -- so the currently-running
-    // executable's own directory is always the correct, per-agent default,
-    // with no need to separately know or hardcode which agent this is.
-    auto currentDir = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
-    if (currentDir.getChildFile("DjehutiSuiteVfsService.exe").existsAsFile())
-    {
-        settings.suiteExecutablesRoot = currentDir.getFullPathName();
-    }
-    else if (const auto installed = creation::suite::installedServicesDirectory(); installed != juce::File())
-    {
-        settings.suiteExecutablesRoot = installed.getFullPathName();
-    }
-#if JUCE_DEBUG
-    else
-    {
-        // A developer machine only: the build folders of the agents' workspaces. This is deliberately NOT in release
-        // builds. It was, and it made a release without the service work on every developer's machine (which has one) and
-        // fail on every customer's, with nothing to say why.
-        juce::String currentPath = currentDir.getFullPathName();
-        juce::String agentPrefix = "gemini";
-        if (currentPath.containsIgnoreCase("CreationSuite-Claude")) agentPrefix = "claude";
-        else if (currentPath.containsIgnoreCase("CreationSuite-Codex")) agentPrefix = "codex";
-
-        settings.suiteExecutablesRoot = "D:/CreationSuite-Workspaces/" + agentPrefix + "-debug-bin";
-    }
-#endif
+    // The service is found beside the running program (each app build stages it there), not through a saved setting.
     return settings;
 }
 }

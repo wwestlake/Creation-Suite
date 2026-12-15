@@ -23,6 +23,17 @@ int main()
 {
     try
     {
+        // Every kind survives its storage token: what is written is read back as the same kind.
+        {
+            using creation::assets::AssetKind;
+            for (const auto kind : {AssetKind::audio, AssetKind::video, AssetKind::render, AssetKind::patch, AssetKind::foleyPatch,
+                                    AssetKind::trackerArrangement, AssetKind::script, AssetKind::metadata, AssetKind::preset, AssetKind::samplePack,
+                                    AssetKind::midi, AssetKind::binary, AssetKind::pod, AssetKind::objectDefinition, AssetKind::character,
+                                    AssetKind::material, AssetKind::texture, AssetKind::game, AssetKind::scene, AssetKind::instance})
+                if (creation::assets::assetKindFromStorageToken(creation::assets::toStorageToken(kind)) != kind)
+                    fail("The asset kind \"" + creation::assets::toStorageToken(kind) + "\" does not survive its storage token.");
+        }
+
         // Project storage now goes through the already-running, shared CreationSuiteVfsService
         // process -- it uses whatever suiteVfsRoot IT loaded at its own startup, not a value
         // fabricated here, so this can no longer isolate itself into a fresh temp VFS root the

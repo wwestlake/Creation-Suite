@@ -36,32 +36,19 @@ std::atomic<bool>& launchAttempted()
     return b;
 }
 
-// Real bug fixed here: this used to be a hardcoded dev-tree literal
-// ("D:/CreationSuite-Workspaces/codex-{debug,release}-bin"), unreachable
-// by anything outside this exact dev machine's build layout -- including
-// an external process (a Blender add-on) that needs the same launch
-// capability. Now reads suiteExecutablesRoot from the suite's own
-// settings file (SuiteSettings.h), whose default value matches the old
-// hardcoded literal exactly, so behavior is unchanged until someone
-// actually configures a different location.
+// Where the suite's storage service is, in order: beside the program that is running (every app's build stages the service
+// there, see creation_suite_use_vfs_service), then where the installer put it. Nothing is read from AppData: the only thing
+// the suite keeps outside the VFS is the VFS root pointer.
 juce::File findServiceExecutable()
 {
-    juce::String loadError;
-    const auto settings = creation::suite::SuiteSettingsStore().load(loadError);
-    const juce::File configured = settings.suiteExecutablesRoot.isNotEmpty() ? juce::File(settings.suiteExecutablesRoot) : juce::File();
-
-    // In order: the folder in the suite settings, the folder this program runs from, and where the installer puts the shared
-    // services. The first that really holds the service wins, so a stale saved folder does not hide a good install.
-    const juce::File folders[] = {
-        configured,
-        juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory(),
-        creation::suite::installedServicesDirectory() };
+    const juce::File own = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+    const juce::File folders[] = { own, creation::suite::installedServicesDirectory() };
     for (const auto& folder : folders)
         if (folder != juce::File() && folder.getChildFile(creation::suite::vfsServiceExecutableName).existsAsFile())
             return folder.getChildFile(creation::suite::vfsServiceExecutableName);
 
-    // Not found anywhere: the configured place, so a message can name where it was expected.
-    return configured != juce::File() ? configured.getChildFile(creation::suite::vfsServiceExecutableName) : juce::File();
+    // Not found anywhere: where it was expected, so a message can name it.
+    return own.getChildFile(creation::suite::vfsServiceExecutableName);
 }
 }
 
@@ -303,40 +290,49 @@ bool SuiteVfsServiceClient::createProject(creation::assets::SuiteAppDomain appDo
     return creation::assets::fromVar(object->getProperty("manifest"), outManifest);
 }
 
-bool SuiteVfsServiceClient::readManifest(const juce::String& projectId, creation::assets::ProjectManifest& outManifest) const
+bool SuiteVfsServiceClient::readManifest(const juce::String& projectId, creation::assets::ProjectManifest& outManifest,
+                                        bool* conditionalWritesSupported) const
 {
+    if (conditionalWritesSupported != nullptr) *conditionalWritesSupported = false;
     if (httpPort_ <= 0)
         return false;
 
     int statusCode = 0;
+    juce::StringPairArray responseHeaders;
     auto stream = baseUrl("/project/manifest").withParameter("projectId", projectId).createInputStream(
         juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
             .withConnectionTimeoutMs(5000)
+            .withResponseHeaders(&responseHeaders)
             .withStatusCode(&statusCode));
 
     if (stream == nullptr || statusCode != 200)
         return false;
 
-    return creation::assets::fromVar(juce::JSON::parse(stream->readEntireStreamAsString()), outManifest);
+    if (!creation::assets::fromVar(juce::JSON::parse(stream->readEntireStreamAsString()), outManifest)) return false;
+    if (conditionalWritesSupported != nullptr)
+        *conditionalWritesSupported = responseHeaders.getValue("X-Djehuti-Manifest-CAS", {}) == "1";
+    return true;
 }
 
-bool SuiteVfsServiceClient::writeManifest(const juce::String& projectId, const creation::assets::ProjectManifest& manifest) const
+SuiteVfsServiceClient::ManifestWriteResult SuiteVfsServiceClient::compareAndWriteManifest(
+    const juce::String& projectId, const creation::assets::ProjectManifest& manifest,
+    int expectedRevision, creation::assets::ProjectManifest& savedManifest) const
 {
-    if (httpPort_ <= 0)
-        return false;
-
+    if (httpPort_ <= 0 || expectedRevision < 0) return ManifestWriteResult::failed;
     const auto json = creation::assets::serializeManifest(manifest, false);
-    const juce::MemoryBlock data(json.toRawUTF8(), json.getNumBytesAsUTF8());
-
     int statusCode = 0;
-    auto stream = baseUrl("/project/manifest").withParameter("projectId", projectId).withPOSTData(data).createInputStream(
-        juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
-            .withHttpRequestCmd("PUT")
-            .withConnectionTimeoutMs(5000)
-            .withExtraHeaders("Content-Type: application/json\r\n")
-            .withStatusCode(&statusCode));
-
-    return stream != nullptr && statusCode == 200;
+    auto stream = baseUrl("/project/manifest").withParameter("projectId", projectId)
+        .withPOSTData(juce::MemoryBlock(json.toRawUTF8(), json.getNumBytesAsUTF8())).createInputStream(
+            juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
+                .withHttpRequestCmd("PUT").withConnectionTimeoutMs(5000)
+                .withExtraHeaders("Content-Type: application/json\r\nIf-Match: " + juce::String(expectedRevision) + "\r\n")
+                .withStatusCode(&statusCode));
+    if (statusCode == 409) return ManifestWriteResult::conflict;
+    if (stream == nullptr || statusCode != 200
+        || !creation::assets::fromVar(juce::JSON::parse(stream->readEntireStreamAsString()), savedManifest)
+        || savedManifest.projectId != projectId || savedManifest.revision <= expectedRevision)
+        return ManifestWriteResult::failed;
+    return ManifestWriteResult::saved;
 }
 
 bool SuiteVfsServiceClient::listProjects(juce::Array<ProjectSummary>& outProjects) const
