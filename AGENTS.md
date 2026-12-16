@@ -1,5 +1,20 @@
 # Agent Instructions
 
+## General Engineering Orders — Resource Efficiency
+
+Effective immediately, all engineers shall:
+
+- Always use available API filters, field selectors and compact response options. Request only the information necessary for the immediate task.
+- Never request full API responses when filtered responses are sufficient.
+- Reuse previously obtained inspection results unless relevant state has changed.
+- Use targeted source searches and bounded source reads rather than repeatedly reading entire files.
+- Avoid redundant inspections, diagnostics, tests and rebuilds.
+- Expand an inspection only when the targeted information proves insufficient.
+
+Engineering efficiency shall be measured by completed work relative to resource consumption, not the volume of information collected.
+
+These requirements apply to all engineering orders and all Djehuti Suite applications, using their respective API capabilities.
+
 ## Standing pull request reporting requirement (December 15, 2026)
 
 Every engineering status, progress, completion and handoff report with open pull requests in scope must start with **ACTION REQUIRED — OUTSTANDING PULL REQUESTS**. Check GitHub before reporting. List every outstanding PR by repository and number with a clickable GitHub link, its purpose, merge readiness, the Executive Director action required, and any dependencies or merge sequence. Repeat the complete notice in each report while the PRs remain open, including previously reported PRs. This applies across Djehuti Suite, Creation applications, games and supporting repositories, including FrustLang.
