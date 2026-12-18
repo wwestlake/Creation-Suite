@@ -297,6 +297,7 @@ This file is a MAP, not a manual — it tells you which document governs a given
 **Suite-wide:**
 - Local ecosystem orientation → `D:\CreationSuite-Workspaces\LLM_ARCHITECTURE_BRIEFING.md`; current folder inventory → `D:\CreationSuite-Workspaces\DRIVE_REPOSITORY_MAP.md`.
 - Multi-agent concurrency/handoff process → [docs/MULTI_AGENT_WORKFLOW.md](docs/MULTI_AGENT_WORKFLOW.md)
+- Voice synthesis (shared TTS library, providers, shared model storage, licenses) → [docs/architecture/Voice-Synthesis.md](docs/architecture/Voice-Synthesis.md); Movie narration → [apps/CreationMovie/docs/VOICE_NARRATION.md](apps/CreationMovie/docs/VOICE_NARRATION.md)
 - Suite platform architecture → [docs/SUITE_PLATFORM_ARCHITECTURE.md](docs/SUITE_PLATFORM_ARCHITECTURE.md), [docs/architecture/Suite-Architecture.md](docs/architecture/Suite-Architecture.md)
 - Suite authored-control / trigger boundary → [docs/architecture/Suite-Control-Boundary-Plan.md](docs/architecture/Suite-Control-Boundary-Plan.md)
 - Shared project model (one project = one VFS, any app opens it, no import/export between suite apps) → [docs/architecture/Suite-Shared-Project-Model.md](docs/architecture/Suite-Shared-Project-Model.md) — read before any cross-app project/asset work; corrects the "cross-app import" framing that used to appear elsewhere in this index.

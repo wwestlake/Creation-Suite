@@ -89,6 +89,13 @@ juce::File getCacheDirectory(const SuiteSettings& settings)
     return insideRoot(settings, "Cache");
 }
 
+juce::File getModelsDirectory(const SuiteSettings& settings)
+{
+    if (const auto custom = settings.sharedModelsRoot.trim(); custom.isNotEmpty())
+        return juce::File(custom);
+    return insideRoot(settings, "Models");
+}
+
 juce::File getScratchDirectory(const SuiteSettings& settings)
 {
     return insideRoot(settings, "Scratch");

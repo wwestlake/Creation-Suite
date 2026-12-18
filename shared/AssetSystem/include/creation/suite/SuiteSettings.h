@@ -7,6 +7,9 @@ namespace creation::suite
 struct SuiteSettings
 {
     juce::String suiteVfsRoot;
+    // Optional: where the shared model packages (voice synthesis and future model-backed tools) live. Empty = the
+    // default, "Models" inside the VFS root. Set it only to put multi-gigabyte models on another drive.
+    juce::String sharedModelsRoot;
 };
 
 // The name of the suite's storage service, which every suite app needs in order to run.

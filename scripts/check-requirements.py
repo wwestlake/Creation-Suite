@@ -43,6 +43,7 @@ R1_ALLOW = {
     "shared/AssetSystem/src/SuiteVfsServiceClient.cpp": "starts the VFS service, which is a separate service by design",
     "shared/AssetSystem/src/SuiteProcessRegistry.cpp": "VFS service bookkeeping",
     "shared/Services/tests/SuiteProjectHandoffMultiProcessSmoke.cpp": "a test that starts a second copy of itself to prove two processes can share a project",
+    "shared/VoiceSynthesis/src/SherpaKokoroProvider.cpp": "runs tar to unpack a downloaded voice model package; installers and archive extractors are permitted by the VFS and External Resources rule (2026-12-18)",
     "scripts/": "this checker",
 }
 
