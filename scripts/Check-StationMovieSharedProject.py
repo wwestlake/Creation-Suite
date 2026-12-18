@@ -125,7 +125,7 @@ def start_movie():
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         try:
-            discovery = http(vfs + '/suite/entry?path=agents/movie.json')
+            discovery = ({a['app']: a for a in http(vfs + '/suite/apps')})['movie']
             token, base = discovery['token'], discovery['baseUrl']
             get('/v1/status')
             assert movie_process.poll() is None

@@ -199,7 +199,7 @@ int main()
     });
     juce::String apiError;
     const bool apiStarted = api.start(apiError);
-    const auto discovery = services::SuiteVfsJsonStore::loadJson(creation::agent::AgentApi::discoveryEntry(creation::assets::SuiteAppDomain::texture), error);
+    const auto discovery = creation::agent::AgentApi::registration(creation::assets::SuiteAppDomain::texture);
     const auto baseUrl = discovery.getProperty("baseUrl", {}).toString();
     const auto token = discovery.getProperty("token", {}).toString();
     check("The API announces itself in the VFS (agents/texture.json)", apiStarted && baseUrl.startsWith("http://127.0.0.1:") && token == api.getToken());
@@ -228,7 +228,7 @@ int main()
           reply.getProperty("status", {}).toString() == "completed" && reply.getProperty("response", {}).toString().startsWith("Answer"));
     api.stop();
     check("Stopping removes the announcement",
-          services::SuiteVfsJsonStore::loadJson(creation::agent::AgentApi::discoveryEntry(creation::assets::SuiteAppDomain::texture), error).isVoid());
+          creation::agent::AgentApi::registration(creation::assets::SuiteAppDomain::texture).getProperty("token", {}).toString() != token);
 
     // Leave nothing behind; the real AI settings were never touched.
     services::SuiteVfsJsonStore::removeScopeForTesting(error);

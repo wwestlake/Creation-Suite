@@ -1,6 +1,8 @@
 #include <creation/agent/AgentApi.h>
 
 #include <creation/services/SuiteVfsJsonStore.h>
+#include <creation/services/SuiteVfsServiceClient.h>
+#include <creation/services/SuiteProcessRegistry.h>
 
 #include <cmath>
 
@@ -73,9 +75,18 @@ AgentApi::~AgentApi()
     stop();
 }
 
-juce::String AgentApi::discoveryEntry(creation::assets::SuiteAppDomain app)
+juce::var AgentApi::registration(creation::assets::SuiteAppDomain app)
 {
-    return "agents/" + creation::assets::toStorageToken(app) + ".json";
+    creation::services::SuiteVfsServiceClient client;
+    juce::Array<juce::var> apps;
+    if (! client.discover() || ! client.listApps(apps))
+        return {};
+    const auto name = creation::assets::toStorageToken(app);
+    juce::var found;
+    for (const auto& record : apps)   // later registrations come later in the list
+        if (record.getProperty("app", {}).toString() == name)
+            found = record;
+    return found;
 }
 
 void AgentApi::addAppEndpoint(const juce::String& name, const juce::String& description, std::function<juce::var()> handler)
@@ -105,14 +116,20 @@ bool AgentApi::start(juce::String& errorMessage)
         return false;
     }
     token = juce::Uuid().toString();
+    instance = juce::Uuid().toString();
     auto* discovery = new juce::DynamicObject();
     discovery->setProperty("schema", "djehuti-agent-api");
     discovery->setProperty("version", 1);
     discovery->setProperty("app", creation::assets::toStorageToken(engineer.getApp()));
+    discovery->setProperty("kind", "suite");
+    discovery->setProperty("instance", instance);
+    discovery->setProperty("pid", (juce::int64) creation::services::SuiteProcessRegistry::CurrentProcessId());
     discovery->setProperty("baseUrl", "http://127.0.0.1:" + juce::String(listener.getBoundPort()));
     discovery->setProperty("token", token);
-    if (! creation::services::SuiteVfsJsonStore::saveJson(discoveryEntry(engineer.getApp()), juce::var(discovery), errorMessage))
+    creation::services::SuiteVfsServiceClient registry;
+    if (! registry.discover() || ! registry.registerApp(juce::var(discovery)))
     {
+        errorMessage = "The Virtual Engineer API could not register with the suite VFS service.";
         listener.close();
         return false;
     }
@@ -135,11 +152,9 @@ void AgentApi::stop()
     signalThreadShouldExit();
     listener.close();
     stopThread(3000);
-    // Remove the announcement only if it is still this run's.
-    juce::String error;
-    const auto entry = discoveryEntry(engineer.getApp());
-    if (creation::services::SuiteVfsJsonStore::loadJson(entry, error).getProperty("token", {}).toString() == token)
-        creation::services::SuiteVfsJsonStore::removeJson(entry, error);
+    creation::services::SuiteVfsServiceClient registry;
+    if (registry.discover())
+        registry.deregisterApp(creation::assets::toStorageToken(engineer.getApp()), instance);
 }
 
 void AgentApi::run()
@@ -177,7 +192,7 @@ void AgentApi::handle(juce::StreamingSocket& socket)
     }
     if (request.authorization != "Bearer " + token)
     {
-        writeJson(socket, 401, "Unauthorized", errorBody("A valid bearer token is required (see the VFS entry " + discoveryEntry(engineer.getApp()) + ")."));
+        writeJson(socket, 401, "Unauthorized", errorBody("A valid bearer token is required (see the VFS service's live app registry, GET /suite/apps)."));
         return;
     }
 
