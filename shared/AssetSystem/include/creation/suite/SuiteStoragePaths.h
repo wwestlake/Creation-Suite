@@ -25,6 +25,9 @@ juce::File getContentDirectory(const SuiteSettings& settings);
 juce::File getTutorialsDirectory(const SuiteSettings& settings);
 juce::File getTemplatesDirectory(const SuiteSettings& settings);
 juce::File getCacheDirectory(const SuiteSettings& settings);
+// Shared model packages (voice synthesis, ...): settings.sharedModelsRoot when set, else "Models" inside the VFS root.
+// Outside every app's folder and every project; one copy serves all apps. Empty File when no root is chosen.
+juce::File getModelsDirectory(const SuiteSettings& settings);
 // Temporary real files (a render in progress, a recording take, a decoded copy): inside the VFS root, never in the OS
 // temp folder. See getCurrentScratchDirectory().
 juce::File getScratchDirectory(const SuiteSettings& settings);

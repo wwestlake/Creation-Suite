@@ -26,6 +26,8 @@ juce::var createJsonObject(const creation::suite::SuiteSettings& settings)
 {
     auto* object = new juce::DynamicObject();
     object->setProperty("suiteVfsRoot", settings.suiteVfsRoot);
+    if (settings.sharedModelsRoot.isNotEmpty())
+        object->setProperty("sharedModelsRoot", settings.sharedModelsRoot);
     return juce::var(object);
 }
 
@@ -64,6 +66,7 @@ SuiteSettings SuiteSettingsStore::load(juce::String& errorMessage) const
     }
 
     assignIfPresent(parsed, "suiteVfsRoot", settings.suiteVfsRoot);
+    assignIfPresent(parsed, "sharedModelsRoot", settings.sharedModelsRoot);
     return settings;
 }
 
