@@ -282,6 +282,17 @@ Before wiring any "choose an X" UI in any app, check whether the framework alrea
 
 Violated and fixed 2026-08-11: CreationStation's own settings (`settings.xml`), control-surface mappings, and window layout, plus CreationEngine's settings file, were all raw OS files written via `juce::File`/`XmlElement`, entirely bypassing the VFS — this is exactly why a user's ~10 configured VST plugin search folders silently vanished (the write silently no-op'd whenever the VFS root wasn't yet configured at save time, with no error surfaced). All four were migrated to `SuiteVfsJsonStore`-backed VFS entries in that pass; treat that migration as the concrete precedent for how to do this correctly. **Before adding any new local persistence in any app, check whether `SuiteVfsJsonStore` already covers the need — it almost always does.** This is the same failure category as the LLVM/C: drive rules above: the suite is pre-release, under construction — there is no reason to build app-local storage "for now" instead of doing it correctly the first time.
 
+## Standing Engineering Rule — VFS and External Resources (December 18, 2026)
+
+Issued by the Executive Director. It clarifies the storage and external-process rules; it does not replace them.
+
+- **Application and user-created data:** All original projects, authored assets, generated content and project data must remain within the Djehuti VFS unless explicitly exported.
+- **Third-party resources:** Libraries, model weights, dictionaries, dependencies and other supporting resources may reside on the conventional filesystem.
+- **Installation and vendoring:** External utilities, archive extractors, package managers and installation processes are permitted.
+- **Library integration:** External libraries must allow application data to be supplied and results recovered through interfaces compatible with our VFS architecture. Their own supporting resources are not subject to the VFS storage requirement.
+
+Do not interpret this policy as a blanket prohibition against filesystem access or external processes.
+
 ## The ":STUPID" Rule: stop and talk
 
 When you find something that is plainly wrong for this architecture - code that touches the OS file system instead of the VFS, a click handler that copies or opens a huge file instead of reading the manifest, a leftover from the app's early days that nobody removed, a workaround built on top of a workaround - that is a `:STUPID`. Do not quietly patch around it, do not rewrite a large piece of shared code in one go, and do not carry on with the task as if it were fine.
