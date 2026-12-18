@@ -10,6 +10,9 @@
 #include <creation/suite/SuiteStoragePaths.h>
 
 #include <httplib.h>
+#if JUCE_WINDOWS
+#include <windows.h>
+#endif
 #include <ixwebsocket/IXNetSystem.h>
 #include <ixwebsocket/IXWebSocketServer.h>
 
@@ -78,6 +81,40 @@ void flushLogToStore(VfsProjectStore& store, juce::CriticalSection& storeLock)
 // Every entry this service manages lives under "suite/" inside the root
 // project's container -- keeps this API scoped to suite-level data, not a
 // general "any path in the container" passthrough.
+// --- Live app registry. Apps (and engineering tools, which register here for discovery only and store nothing in the
+// VFS) announce { app, baseUrl, token, pid, ... }. The list handed back holds only apps that are running: the process
+// must exist and its endpoint must accept a connection, so "not in the list" means "not active". The records are kept
+// as one suite entry so a restarted service does not forget live apps.
+constexpr const char* kAppRegistryEntry = "app-registry.json";
+
+bool processIsAlive(juce::uint32 pid)
+{
+#if JUCE_WINDOWS
+    if (pid == 0) return false;
+    HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (handle == nullptr) return false;
+    DWORD code = 0;
+    const bool alive = GetExitCodeProcess(handle, &code) && code == STILL_ACTIVE;
+    CloseHandle(handle);
+    return alive;
+#else
+    return pid != 0;
+#endif
+}
+
+bool endpointAccepts(const juce::String& baseUrl)
+{
+    const int port = juce::URL(baseUrl).getPort();
+    if (port <= 0) return false;
+    juce::StreamingSocket socket;
+    return socket.connect("127.0.0.1", port, 300);   // something is listening; no HTTP reply needed
+}
+
+juce::String appKey(const juce::var& record)
+{
+    return record.getProperty("app", {}).toString() + "|" + record.getProperty("instance", {}).toString();
+}
+
 juce::String normalizeEntryPath(const juce::String& rawPath)
 {
     auto trimmed = rawPath.trim();
@@ -128,6 +165,18 @@ int main(int, char*[])
     // in a file-scope global outlived this initialiser and tried to use
     // JUCE facilities that no longer existed.
     juce::ScopedJuceInitialiser_GUI juceInit; // pulls in message loop/timer plumbing shared code relies on -- same pattern CreationEngineServer uses for its own headless console app.
+
+#if JUCE_WINDOWS
+    // One service per Windows session, whoever starts it. Two apps launching at the same moment can each start a copy;
+    // the second copy must leave before it opens vfs.bin. The name is shared with SuiteVfsServiceClient (vfsServiceInstanceMutexName),
+    // and the OS releases it when this process ends, however it ends.
+    HANDLE instanceMutex = CreateMutexW(nullptr, TRUE, creation::suite::vfsServiceInstanceMutexName);
+    if (instanceMutex == nullptr || GetLastError() == ERROR_ALREADY_EXISTS)
+    {
+        std::cout << "[vfs-service] another instance is already running; exiting." << std::endl;
+        return 0;
+    }
+#endif
     appendBootLog("main: juce init complete");
 
     juce::String settingsError;
@@ -184,8 +233,19 @@ int main(int, char*[])
         res.set_content(static_cast<const char*>(data.getData()), data.getSize(), "application/octet-stream");
     });
 
-    http.Put("/suite/entry", [&](const httplib::Request& req, httplib::Response& res)
+    // Entry bodies are raw bytes, read through a content reader. A plain handler lets httplib parse a body that
+    // arrives as application/x-www-form-urlencoded (curl's default for --data-binary) as form fields and refuse
+    // it with 413 past 8 KB, so a file upload without an explicit Content-Type failed.
+    const auto readRawBody = [](const httplib::ContentReader& reader)
     {
+        std::string body;
+        reader([&body](const char* data, size_t length) { body.append(data, length); return true; });
+        return body;
+    };
+
+    http.Put("/suite/entry", [&](const httplib::Request& req, httplib::Response& res, const httplib::ContentReader& reader)
+    {
+        const auto body = readRawBody(reader);
         if (! req.has_param("path"))
         {
             res.status = 400;
@@ -193,7 +253,7 @@ int main(int, char*[])
         }
 
         const auto path = normalizeEntryPath(juce::String(req.get_param_value("path")));
-        const juce::MemoryBlock data(req.body.data(), req.body.size());
+        const juce::MemoryBlock data(body.data(), body.size());
 
         {
             const juce::ScopedLock lock(storeLock);
@@ -242,6 +302,78 @@ int main(int, char*[])
             array.add(path);
 
         res.set_content(juce::JSON::toString(juce::var(array), false).toStdString(), "application/json");
+    });
+
+    const auto loadApps = [&]
+    {
+        juce::Array<juce::var> apps;
+        juce::MemoryBlock data;
+        const juce::ScopedLock lock(storeLock);
+        if (store.readSuiteEntry(normalizeEntryPath(kAppRegistryEntry), data))
+        {
+            const auto parsed = juce::JSON::parse(juce::String::createStringFromData(data.getData(), (int) data.getSize()));
+            if (const auto* array = parsed.getArray())
+                apps = *array;
+        }
+        return apps;
+    };
+    const auto saveApps = [&](const juce::Array<juce::var>& apps) -> bool
+    {
+        const auto json = juce::JSON::toString(juce::var(apps), false);
+        const juce::MemoryBlock data(json.toRawUTF8(), json.getNumBytesAsUTF8());
+        const juce::ScopedLock lock(storeLock);
+        return store.writeSuiteEntry(normalizeEntryPath(kAppRegistryEntry), data);
+    };
+
+    http.Post("/suite/apps/register", [&](const httplib::Request& req, httplib::Response& res)
+    {
+        const auto body = juce::JSON::parse(juce::String(req.body));
+        const auto* object = body.getDynamicObject();
+        if (object == nullptr || object->getProperty("app").toString().isEmpty() || object->getProperty("baseUrl").toString().isEmpty())
+        {
+            res.status = 400;
+            res.set_content("{\"error\":\"app and baseUrl are required\"}", "application/json");
+            return;
+        }
+        auto apps = loadApps();
+        for (int i = apps.size(); --i >= 0;)
+            if (appKey(apps[i]) == appKey(body)) apps.remove(i);
+        auto* record = new juce::DynamicObject();
+        for (const auto& property : object->getProperties())
+            record->setProperty(property.name, property.value);
+        record->setProperty("registeredAt", juce::Time::getCurrentTime().toISO8601(true));
+        apps.add(juce::var(record));
+        if (! saveApps(apps))
+        {
+            res.status = 500;
+            res.set_content("{\"error\":\"could not store the registry\"}", "application/json");
+            return;
+        }
+        res.set_content("{\"status\":\"ok\"}", "application/json");
+    });
+
+    http.Delete("/suite/apps", [&](const httplib::Request& req, httplib::Response& res)
+    {
+        juce::DynamicObject::Ptr key = new juce::DynamicObject();
+        key->setProperty("app", juce::String(req.get_param_value("app")));
+        key->setProperty("instance", juce::String(req.get_param_value("instance")));
+        auto apps = loadApps();
+        for (int i = apps.size(); --i >= 0;)
+            if (appKey(apps[i]) == appKey(juce::var(key.get()))) apps.remove(i);
+        saveApps(apps);
+        res.set_content("{\"status\":\"ok\"}", "application/json");
+    });
+
+    http.Get("/suite/apps", [&](const httplib::Request&, httplib::Response& res)
+    {
+        const auto apps = loadApps();
+        juce::Array<juce::var> live;
+        for (const auto& record : apps)
+            if (processIsAlive((juce::uint32)(juce::int64) record.getProperty("pid", 0)) && endpointAccepts(record.getProperty("baseUrl", {}).toString()))
+                live.add(record);
+        if (live.size() != apps.size())
+            saveApps(live);   // forget the ones that are gone
+        res.set_content(juce::JSON::toString(juce::var(live), false).toStdString(), "application/json");
     });
 
     // --- Project storage: folders inside the container, keyed by projectId, never a real
@@ -461,8 +593,9 @@ int main(int, char*[])
         broadcastEntryChanged(wsClients, wsClientsLock, projectAndPath);
     });
 
-    http.Put("/project/entry", [&](const httplib::Request& req, httplib::Response& res)
+    http.Put("/project/entry", [&](const httplib::Request& req, httplib::Response& res, const httplib::ContentReader& reader)
     {
+        const auto body = readRawBody(reader);
         if (! req.has_param("projectId") || ! req.has_param("path"))
         {
             res.status = 400;
@@ -471,7 +604,7 @@ int main(int, char*[])
 
         const auto projectId = juce::String(req.get_param_value("projectId"));
         const auto path = juce::String(req.get_param_value("path"));
-        const juce::MemoryBlock data(req.body.data(), req.body.size());
+        const juce::MemoryBlock data(body.data(), body.size());
 
         juce::String errorMessage;
         {
@@ -548,8 +681,17 @@ int main(int, char*[])
     const int wsPort = httpPort + 1;
     ix::WebSocketServer wsServer(wsPort, "127.0.0.1");
     wsServer.setOnConnectionCallback(
-        [&wsClients, &wsClientsLock](std::weak_ptr<ix::WebSocket> webSocket, std::shared_ptr<ix::ConnectionState>)
+        [&wsClients, &wsClientsLock, &lastActivityMs](std::weak_ptr<ix::WebSocket> webSocket, std::shared_ptr<ix::ConnectionState>)
         {
+            // ixwebsocket (12.x) terminates any connection whose message callback is not set inside this callback
+            // ("Missing call to setOnMessageCallback inside setOnConnectionCallback"). Without it every WebSocket was
+            // dropped at once, so no app ever counted as connected and change notifications never arrived.
+            if (auto socket = webSocket.lock())
+                socket->setOnMessageCallback([&lastActivityMs](const ix::WebSocketMessagePtr&)
+                {
+                    lastActivityMs.store((juce::int64) juce::Time::getMillisecondCounter());
+                });
+
             const juce::ScopedLock lock(wsClientsLock);
             wsClients.push_back(webSocket);
         });

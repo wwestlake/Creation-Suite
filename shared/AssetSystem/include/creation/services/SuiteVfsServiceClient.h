@@ -18,8 +18,8 @@ namespace creation::services
 // entry name (e.g. "ai-settings.json"), not a full path.
 // The wire protocol of the VFS service. The service reports the one it speaks and a client refuses a service older than
 // the one it needs. Raise it (in this one place) only when the service's API changes in a way an older service cannot serve.
-constexpr int vfsServiceProtocol = 1;
-constexpr int minimumVfsServiceProtocol = 1;
+constexpr int vfsServiceProtocol = 2;
+constexpr int minimumVfsServiceProtocol = 2;
 
 class SuiteVfsServiceClient final
 {
@@ -42,10 +42,11 @@ public:
         std::int64_t totalSizeBytes = 0;
     };
 
-    // Finds the running service via SuiteProcessRegistry; if none is
-    // found/alive, launches it and polls /health until it responds.
-    // Returns false if the service could not be reached within timeoutMs.
-    // Safe to call repeatedly -- a no-op once already discovered.
+    // Finds the running service via SuiteProcessRegistry (a fresh heartbeat whose process exists). If there is none it
+    // starts the service -- once across every suite app, detached from the caller -- and waits until it answers /health.
+    // Called before every operation, so a service that went away is started again and the app reconnects without a
+    // restart. Returns false if the service could not be reached within timeoutMs; after a failed launch, calls in the
+    // next 30 seconds fail at once instead of waiting again.
     bool discover(int timeoutMs = 10000);
 
     bool readEntry(const juce::String& logicalPath, juce::MemoryBlock& outData) const;
@@ -55,6 +56,14 @@ public:
     // Every entry path currently stored (the flat list backing GET /suite/entries) --
     // read-only inspection, not part of the read/write/remove-by-path surface above.
     bool listEntries(juce::StringArray& outPaths) const;
+
+    // The live app registry. An app (or an engineering tool, which registers for discovery only and stores nothing in
+    // the VFS) announces { app, baseUrl, token, pid, instance, ... }; listApps returns ONLY the apps that are running,
+    // so an app missing from it is not active. Deregister on shutdown; a crash is caught by the service (dead pid /
+    // refused connection), so no heartbeat is needed.
+    bool registerApp(const juce::var& record) const;
+    bool deregisterApp(const juce::String& app, const juce::String& instance) const;
+    bool listApps(juce::Array<juce::var>& outApps) const;
 
     // Project storage -- every project is a real folder the service owns; callers only ever
     // see it by projectId, never a real filesystem path.

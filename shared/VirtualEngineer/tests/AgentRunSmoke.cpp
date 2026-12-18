@@ -447,7 +447,7 @@ int main()
         api.runDirectlyForTesting = true;
         juce::String apiError;
         api.start(apiError);
-        const auto discovery = services::SuiteVfsJsonStore::loadJson(agent::AgentApi::discoveryEntry(creation::assets::SuiteAppDomain::texture), error);
+        const auto discovery = agent::AgentApi::registration(creation::assets::SuiteAppDomain::texture);
         const auto baseUrl = discovery.getProperty("baseUrl", {}).toString();
         const auto token = discovery.getProperty("token", {}).toString();
         auto call = [&](const juce::String& path, const juce::String& body = {}) {

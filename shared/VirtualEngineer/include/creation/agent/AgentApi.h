@@ -11,8 +11,8 @@ namespace creation::agent
 {
 // A local HTTP API on an app's Virtual Engineer (shared/VirtualEngineer/README.md), so a developer's tools - or
 // another agent - can talk to the engineer and look into the app. Loopback only, a random port, a bearer token per
-// run. It announces itself as the VFS suite entry agents/<app>.json ({ baseUrl, token, app }) - never a file on
-// the OS - and removes that entry when it stops.
+// run. It registers with the suite VFS service's live app registry ({ app, baseUrl, token, pid, instance }) and
+// deregisters when it stops; the service lists only apps that are running (GET /suite/apps).
 //
 //   GET  /v1/status             the app, its open project, whether the engineer is busy, the app's endpoints
 //   POST /v1/messages           {"content": "..."} -> 202 {"requestId"}; the request goes to the engineer
@@ -44,8 +44,9 @@ public:
     int getPort() const;
     juce::String getToken() const { return token; }
 
-    // The VFS suite entry an app's API announces itself in.
-    static juce::String discoveryEntry(creation::assets::SuiteAppDomain app);
+    // The most recent live registration of this app's API ({ baseUrl, token, ... }), or a void var when it is not
+    // running. Asks the VFS service's live app registry.
+    static juce::var registration(creation::assets::SuiteAppDomain app);
 
     // For tests: run on-message-thread work where it happens (a console test has no message loop).
     bool runDirectlyForTesting = false;
@@ -68,6 +69,7 @@ private:
     VirtualEngineer& engineer;
     juce::StreamingSocket listener;
     juce::String token;
+    juce::String instance;
     std::shared_ptr<State> state;
     std::map<juce::String, Endpoint> endpoints;
     struct Command { juce::String description; juce::var parameters; ToolHandler handler; };
