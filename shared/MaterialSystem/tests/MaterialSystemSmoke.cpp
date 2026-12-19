@@ -177,6 +177,33 @@ void RunSmoke()
             throw std::runtime_error("A layer sample with no images must not compile.");
     }
 
+    // Normal From Height: the vertex stage compiles the same text, so every screen-space derivative must sit behind
+    // CE_VERTEX_STAGE. A bare dFdx failed the vertex shader and the mesh was not drawn at all.
+    {
+        namespace ns = ce::node_system;
+        ns::Graph bumped("BumpSmoke");
+        auto* height = ns::AddRegisteredNode(bumped, registry, "material.constant.float", &error);
+        auto* bump = ns::AddRegisteredNode(bumped, registry, "material.normalfromheight", &error);
+        auto* bumpOut = ns::AddRegisteredNode(bumped, registry, "material.surface.output", &error);
+        if (height == nullptr || bump == nullptr || bumpOut == nullptr) throw std::runtime_error("Failed to build the bump material.");
+        ns::PinId normalPin{};
+        for (const auto& pin : bumpOut->Inputs())
+            if (pin.name == "normal") normalPin = pin.id;
+        if (!bumped.Connect(height->Id(), height->Outputs().front().id, bump->Id(), bump->Inputs().front().id).has_value()
+            || !bumped.Connect(bump->Id(), bump->Outputs().front().id, bumpOut->Id(), normalPin).has_value())
+            throw std::runtime_error("Failed to wire the bump material.");
+        const auto compiledBump = ce::material::CompileMaterialGraph(bumped, registry);
+        if (!compiledBump.ok) throw std::runtime_error("The bump material did not compile.");
+        const std::string glsl = compiledBump.source.declarations + compiledBump.source.evaluateFunction;
+        const auto guard = glsl.find("#ifdef CE_VERTEX_STAGE");
+        const auto firstDerivative = glsl.find("dFdx(");
+        const auto fragmentBranch = glsl.find("#else", guard == std::string::npos ? 0 : guard);
+        if (guard == std::string::npos || firstDerivative == std::string::npos || fragmentBranch == std::string::npos
+            || firstDerivative < fragmentBranch || glsl.find("NormalFromHeight(") == std::string::npos
+            || glsl.find("CeDdx(worldPos)") == std::string::npos)
+            throw std::runtime_error("Derivatives are not guarded from the vertex stage:\n" + glsl);
+    }
+
     std::cout << "MaterialSystem smoke passed.\n";
 }
 }
