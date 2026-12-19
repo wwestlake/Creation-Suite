@@ -204,6 +204,61 @@ void RunSmoke()
             throw std::runtime_error("Derivatives are not guarded from the vertex stage:\n" + glsl);
     }
 
+    // Texture Coordinate tiling: repeats per unit, read from the pins when they are not wired.
+    {
+        namespace ns = ce::node_system;
+        ns::Graph tiled("TilingSmoke");
+        auto* uv = ns::AddRegisteredNode(tiled, registry, "material.uv0", &error);
+        auto* sample = ns::AddRegisteredNode(tiled, registry, "material.texture.sample2d", &error);
+        auto* tiledOut = ns::AddRegisteredNode(tiled, registry, "material.surface.output", &error);
+        if (uv == nullptr || sample == nullptr || tiledOut == nullptr) throw std::runtime_error("Failed to build the tiled material.");
+        ns::PinId uvIn{};
+        for (const auto& pin : sample->Inputs()) {
+            if (pin.name == "texture") sample->FindPin(pin.id)->defaultValue = std::string("grain.png");
+            if (pin.name == "uv") uvIn = pin.id;
+        }
+        for (const auto& pin : uv->Inputs())
+            if (pin.name == "tilingU") uv->FindPin(pin.id)->defaultValue = 8.0f;
+        if (!tiled.Connect(uv->Id(), uv->Outputs().front().id, sample->Id(), uvIn).has_value()
+            || !tiled.Connect(sample->Id(), sample->Outputs().front().id, tiledOut->Id(), tiledOut->Inputs().front().id).has_value())
+            throw std::runtime_error("Failed to wire the tiled material.");
+        const auto compiledTiled = ce::material::CompileMaterialGraph(tiled, registry);
+        if (!compiledTiled.ok || compiledTiled.source.evaluateFunction.find("texture(uMaterialTex0, (vUV * vec2(8.0f, 1.0f))).rgb")
+                                     == std::string::npos)
+            throw std::runtime_error("Texture Coordinate tiling is wrong:\n" + compiledTiled.source.evaluateFunction);
+
+        // The srgb option decodes a colour image to linear light; off (the default) samples the bytes as data.
+        for (const auto& pin : sample->Inputs())
+            if (pin.name == "srgb") sample->FindPin(pin.id)->defaultValue = true;
+        const auto compiledSrgb = ce::material::CompileMaterialGraph(tiled, registry);
+        if (!compiledSrgb.ok || compiledSrgb.source.evaluateFunction.find("CeSrgbToLinear(texture(") == std::string::npos
+            || compiledSrgb.source.declarations.find("vec3 CeSrgbToLinear(") == std::string::npos
+            || compiledTiled.source.evaluateFunction.find("CeSrgbToLinear") != std::string::npos)
+            throw std::runtime_error("Texture Sample srgb decode is wrong:\n" + compiledSrgb.source.evaluateFunction);
+    }
+
+    // An unconnected pin compiles to the value saved on it, not to the node's built-in fallback.
+    {
+        namespace ns = ce::node_system;
+        ns::Graph saved("SavedDefaultSmoke");
+        auto* lerp = ns::AddRegisteredNode(saved, registry, "material.lerp", &error);
+        auto* savedOut = ns::AddRegisteredNode(saved, registry, "material.surface.output", &error);
+        if (lerp == nullptr || savedOut == nullptr) throw std::runtime_error("Failed to build the saved-default material.");
+        ns::PinId roughnessIn{};
+        for (const auto& pin : lerp->Inputs()) {
+            if (pin.name == "a") lerp->FindPin(pin.id)->defaultValue = 0.55f;
+            if (pin.name == "b") lerp->FindPin(pin.id)->defaultValue = 0.85f;
+        }
+        for (const auto& pin : savedOut->Inputs())
+            if (pin.name == "roughness") roughnessIn = pin.id;
+        if (!saved.Connect(lerp->Id(), lerp->Outputs().front().id, savedOut->Id(), roughnessIn).has_value())
+            throw std::runtime_error("Failed to wire the saved-default material.");
+        const auto compiledSaved = ce::material::CompileMaterialGraph(saved, registry);
+        const auto& text = compiledSaved.source.evaluateFunction;
+        if (!compiledSaved.ok || text.find("0.55f") == std::string::npos || text.find("0.85f") == std::string::npos)
+            throw std::runtime_error("Unconnected pins lost their saved values:\n" + text);
+    }
+
     std::cout << "MaterialSystem smoke passed.\n";
 }
 }

@@ -24,8 +24,12 @@ void RegisterMaterialNodeTypes(ns::NodeTypeRegistry& registry)
 {
     // --- Coordinates ---
     registry.Register({.typeName = "material.uv0", .domain = ns::Domain::Material,
+                       .inputs = {{"tilingU", {ns::PinKind::Data, ns::DataType::Float}, 1.0f},
+                                  {"tilingV", {ns::PinKind::Data, ns::DataType::Float}, 1.0f}},
                        .outputs = {{"uv", {ns::PinKind::Data, ns::DataType::Vec2}, {}}},
-                       .displayName = "Texture Coordinate", .category = "Coordinates"});
+                       .displayName = "Texture Coordinate", .category = "Coordinates",
+                       .description = "The mesh's texture coordinates, repeated tilingU times across and tilingV times "
+                                      "down per unit (DjehutiCAD exports them in metres, so tiling is repeats per metre)."});
     registry.Register({.typeName = "material.worldposition", .domain = ns::Domain::Material,
                        .outputs = {{"value", {ns::PinKind::Data, ns::DataType::Color}, {}}},
                        .displayName = "World Position", .category = "Coordinates"});
@@ -194,12 +198,16 @@ void RegisterMaterialNodeTypes(ns::NodeTypeRegistry& registry)
     // --- Texture ---
     registry.Register({.typeName = "material.texture.sample2d", .domain = ns::Domain::Material,
                        .inputs = {{"texture", {ns::PinKind::Data, ns::DataType::Texture}, std::string("")},
-                                  {"uv", {ns::PinKind::Data, ns::DataType::Vec2}, {}}},
+                                  {"uv", {ns::PinKind::Data, ns::DataType::Vec2}, {}},
+                                  {"srgb", {ns::PinKind::Data, ns::DataType::Bool}, false}},
                        .outputs = {{"color", {ns::PinKind::Data, ns::DataType::Color}, {}}},
                        .displayName = "Texture Sample", .category = "Texture",
                        .description = "texture is a project texture asset, written asset:<id> (the Materials panel's "
                                       "Use texture button fills it in). A file path is not accepted: the "
-                                      "graph is saved in the project and must load wherever the game runs."});
+                                      "graph is saved in the project and must load wherever the game runs. "
+                                      "Turn srgb on for a colour image (albedo, as image editors and Creation-Texture "
+                                      "save colour) so it is decoded to linear light; leave it off for data "
+                                      "(roughness, height, masks, normals)."});
 
     // Layer sets: one texture array built from a ';'-separated list of texture asset references (one per layer, resampled to the
     // first layer's size). A layer index below 0 means "blend by the geometry's per-vertex material weights".

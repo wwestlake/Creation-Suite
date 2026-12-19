@@ -108,6 +108,12 @@ constexpr const char* kNormalFromHeightFunction =
 // Screen-space derivatives (Normal From Height, DDX, DDY). The vertex stage compiles the same material text (see
 // material_host.vert) and has no derivatives, so there they are zero: a vertex shader that called dFdx would fail to
 // compile and every mesh using the material would not be drawn at all.
+// Exact sRGB transfer decode (IEC 61966-2-1) for colour images sampled with the Texture Sample's srgb option.
+constexpr const char* kSrgbDecodeFunction =
+    "vec3 CeSrgbToLinear(vec3 c) {\n"
+    "    return mix(c / 12.92f, pow((c + 0.055f) / 1.055f, vec3(2.4f)), step(vec3(0.04045f), c));\n"
+    "}\n";
+
 constexpr const char* kDerivativeFunctions =
     "#ifdef CE_VERTEX_STAGE\n"
     "float CeDdx(float v) { return 0.0f; }\n"
@@ -212,6 +218,7 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
     bool usesRotator = false;
     bool usesNormalFromHeight = false;
     bool usesDerivatives = false;
+    bool usesSrgbDecode = false;
     bool usesLayers = false, usesTriplanar = false, usesVertexLayers = false;
     std::unordered_map<std::string, std::string> layerSlots; // joined paths -> generated uniform name
     std::vector<std::vector<std::string>> layerSetPaths;      // parallel to layerSlots' numbering
@@ -245,11 +252,30 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
             const auto* pin = Input(*node, name);
             if (pin == nullptr) return fallback;
             if (const auto* connection = Incoming(graph, nodeId, pin->id)) return emit(connection->fromNode, connection->fromPin);
+            // An unconnected pin reads the value saved on it (an edited Strength, Lerp A/B, ...). A pin whose fallback is
+            // a shader input (vUV, worldPosition, worldNormal) keeps it: its saved zero only means "not wired".
+            const bool literalFallback = !fallback.empty() && (std::isdigit(static_cast<unsigned char>(fallback[0])) || fallback[0] == '-'
+                                                               || fallback.starts_with("vec3("));
+            if (!literalFallback) return fallback;
+            const bool vectorPin = pin->type.dataType == ns::DataType::Color || pin->type.dataType == ns::DataType::Vec3;
+            if (std::holds_alternative<float>(pin->defaultValue))
+                return vectorPin ? "vec3(" + FloatLiteral(pin->defaultValue, 0.0f) + ")" : FloatLiteral(pin->defaultValue, 0.0f);
+            if (std::holds_alternative<ns::Vec3Default>(pin->defaultValue) && vectorPin) return ColorLiteral(pin->defaultValue);
             return fallback;
         };
         const auto& type = node->TypeName();
 
-        if (type == "material.uv0") expression = "vUV";
+        if (type == "material.uv0") {
+            // Tiling pins read their own defaults when unconnected; a graph saved before they existed has neither.
+            const auto tiling = [&](const char* name) {
+                const auto* pin = Input(*node, name);
+                if (pin == nullptr) return std::string("1.0f");
+                if (const auto* connection = Incoming(graph, nodeId, pin->id)) return emit(connection->fromNode, connection->fromPin);
+                return FloatLiteral(pin->defaultValue, 1.0f);
+            };
+            const auto u = tiling("tilingU"), v = tiling("tilingV");
+            expression = (u == "1.0f" && v == "1.0f") ? std::string("vUV") : "(vUV * vec2(" + u + ", " + v + "))";
+        }
         else if (type == "material.worldposition") expression = "worldPosition";
         else if (type == "material.normal") expression = "worldNormal";
         else if (type == "material.cameravector") expression = "cameraVector";
@@ -352,6 +378,12 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
                 // path -> uniform mapping is handed to the host in result.source.textures anyway.
                 if (uniformName.empty()) uniformName = "uMaterialTex" + std::to_string(textureSlots.size() - 1);
                 expression = "texture(" + uniformName + ", " + inputExpression("uv", "vUV") + ").rgb";
+                const auto* srgbPin = Input(*node, "srgb");
+                const auto* srgb = srgbPin != nullptr ? std::get_if<bool>(&srgbPin->defaultValue) : nullptr;
+                if (srgb != nullptr && *srgb) {
+                    usesSrgbDecode = true;
+                    expression = "CeSrgbToLinear(" + expression + ")";
+                }
             }
         } else if (type == "material.texture.layersample" || type == "material.texture.triplanar") {
             const auto* layersPin = Input(*node, "layers");
@@ -484,6 +516,7 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
     if (usesLayers) result.source.declarations += kLayerSampleFunctions;
     if (usesTriplanar) result.source.declarations += kTriplanarFunction;
     if (usesRotator) result.source.declarations += kRotateUvFunction;
+    if (usesSrgbDecode) result.source.declarations += kSrgbDecodeFunction;
     if (usesDerivatives) result.source.declarations += kDerivativeFunctions;
     if (usesNormalFromHeight) result.source.declarations += kNormalFromHeightFunction;
 
