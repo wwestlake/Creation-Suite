@@ -94,16 +94,36 @@ constexpr const char* kRotateUvFunction =
 // only when a Normal From Height node is actually used.
 constexpr const char* kNormalFromHeightFunction =
     "vec3 NormalFromHeight(vec3 N, vec3 worldPos, float height, float strength) {\n"
-    "    vec3 dPdx = dFdx(worldPos);\n"
-    "    vec3 dPdy = dFdy(worldPos);\n"
-    "    float dHdx = dFdx(height);\n"
-    "    float dHdy = dFdy(height);\n"
+    "    vec3 dPdx = CeDdx(worldPos);\n"
+    "    vec3 dPdy = CeDdy(worldPos);\n"
+    "    float dHdx = CeDdx(height);\n"
+    "    float dHdy = CeDdy(height);\n"
     "    vec3 r1 = cross(dPdy, N);\n"
     "    vec3 r2 = cross(N, dPdx);\n"
     "    float det = dot(dPdx, r1);\n"
     "    vec3 surfaceGrad = (r1 * dHdx + r2 * dHdy) / max(abs(det), 1e-6f);\n"
     "    return normalize(N - strength * surfaceGrad);\n"
     "}\n";
+
+// Screen-space derivatives (Normal From Height, DDX, DDY). The vertex stage compiles the same material text (see
+// material_host.vert) and has no derivatives, so there they are zero: a vertex shader that called dFdx would fail to
+// compile and every mesh using the material would not be drawn at all.
+constexpr const char* kDerivativeFunctions =
+    "#ifdef CE_VERTEX_STAGE\n"
+    "float CeDdx(float v) { return 0.0f; }\n"
+    "float CeDdy(float v) { return 0.0f; }\n"
+    "vec2 CeDdx(vec2 v) { return vec2(0.0f); }\n"
+    "vec2 CeDdy(vec2 v) { return vec2(0.0f); }\n"
+    "vec3 CeDdx(vec3 v) { return vec3(0.0f); }\n"
+    "vec3 CeDdy(vec3 v) { return vec3(0.0f); }\n"
+    "#else\n"
+    "float CeDdx(float v) { return dFdx(v); }\n"
+    "float CeDdy(float v) { return dFdy(v); }\n"
+    "vec2 CeDdx(vec2 v) { return dFdx(v); }\n"
+    "vec2 CeDdy(vec2 v) { return dFdy(v); }\n"
+    "vec3 CeDdx(vec3 v) { return dFdx(v); }\n"
+    "vec3 CeDdy(vec3 v) { return dFdy(v); }\n"
+    "#endif\n";
 
 // Layer sets and triplanar projection. The host interpolates per-vertex (id, weight) pairs into up to 16 per-mesh
 // active layer slots (four vec4s), each mapped through uLayerPalette[slot] to up to 64 Texture2DArray slices (0..63).
@@ -191,6 +211,7 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
     std::unordered_map<std::string, std::string> textureSlots; // path -> generated uniform name
     bool usesRotator = false;
     bool usesNormalFromHeight = false;
+    bool usesDerivatives = false;
     bool usesLayers = false, usesTriplanar = false, usesVertexLayers = false;
     std::unordered_map<std::string, std::string> layerSlots; // joined paths -> generated uniform name
     std::vector<std::vector<std::string>> layerSetPaths;      // parallel to layerSlots' numbering
@@ -404,11 +425,14 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
             usesRotator = true;
             expression = "RotateUV(" + inputExpression("coordinate", "vUV") + ", time * " + inputExpression("speed", "0.0f") + " * 6.283185307f)";
         } else if (type == "material.ddx") {
-            expression = "dFdx(" + inputExpression("value", "0.0f") + ")";
+            usesDerivatives = true;
+            expression = "CeDdx(" + inputExpression("value", "0.0f") + ")";
         } else if (type == "material.ddy") {
-            expression = "dFdy(" + inputExpression("value", "0.0f") + ")";
+            usesDerivatives = true;
+            expression = "CeDdy(" + inputExpression("value", "0.0f") + ")";
         } else if (type == "material.normalfromheight") {
             usesNormalFromHeight = true;
+            usesDerivatives = true;
             expression = "NormalFromHeight(worldNormal, worldPosition, " + inputExpression("height", "0.0f") + ", "
                        + inputExpression("strength", "1.0f") + ")";
         } else if (const auto unary = kUnaryFloatFn.find(type); unary != kUnaryFloatFn.end()) {
@@ -460,6 +484,7 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
     if (usesLayers) result.source.declarations += kLayerSampleFunctions;
     if (usesTriplanar) result.source.declarations += kTriplanarFunction;
     if (usesRotator) result.source.declarations += kRotateUvFunction;
+    if (usesDerivatives) result.source.declarations += kDerivativeFunctions;
     if (usesNormalFromHeight) result.source.declarations += kNormalFromHeightFunction;
 
     std::ostringstream function;
