@@ -195,6 +195,19 @@ void RegisterMaterialNodeTypes(ns::NodeTypeRegistry& registry)
                                       "Fragment-stage only (uses DDX/DDY internally) -- valid on Material "
                                       "Output's Normal input, not on World Position Offset."});
 
+    registry.Register({.typeName = "material.normalmap", .domain = ns::Domain::Material,
+                       .inputs = {{"value", {ns::PinKind::Data, ns::DataType::Color}, ns::Vec3Default{0.5f, 0.5f, 1.0f}},
+                                  {"strength", {ns::PinKind::Data, ns::DataType::Float}, 1.0f},
+                                  {"flipGreen", {ns::PinKind::Data, ns::DataType::Bool}, false}},
+                       .outputs = {{"value", {ns::PinKind::Data, ns::DataType::Color}, {}}},
+                       .displayName = "Normal Map", .category = "Utility",
+                       .description = "Turns a tangent-space normal map (the sampled colour, 0 to 1, as a Texture Sample gives "
+                                      "it) into the world-space normal Material Output's Normal input takes. The tangent basis "
+                                      "comes from screen-space derivatives of the surface's position and UV, so geometry needs "
+                                      "no stored tangents. strength scales the bumps; turn flipGreen on for maps whose Y points "
+                                      "down (DirectX convention). Fragment-stage only. Wiring a Texture Sample straight into "
+                                      "Normal reads the map as if it were already in world space, which is wrong."});
+
     // --- Texture ---
     registry.Register({.typeName = "material.texture.sample2d", .domain = ns::Domain::Material,
                        .inputs = {{"texture", {ns::PinKind::Data, ns::DataType::Texture}, std::string("")},
