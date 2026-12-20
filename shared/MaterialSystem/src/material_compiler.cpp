@@ -114,6 +114,29 @@ constexpr const char* kSrgbDecodeFunction =
     "    return mix(c / 12.92f, pow((c + 0.055f) / 1.055f, vec3(2.4f)), step(vec3(0.04045f), c));\n"
     "}\n";
 
+// Tangent-space normal map to a world-space normal without a stored tangent: the cotangent frame comes from screen-space
+// derivatives of the world position and the UV (Schuler, "Followup: Normal Mapping Without Precomputed Tangents"). `encoded` is
+// the sampled colour (0..1); flipGreen is for maps authored with Y pointing down (DirectX convention). Fragment stage only: the
+// vertex stage's derivatives are zero, so there it returns N unchanged.
+constexpr const char* kNormalMapFunction =
+    "vec3 NormalMapToWorld(vec3 encoded, vec3 N, vec3 worldPos, vec2 uv, float strength, float flipGreen) {\n"
+    "    vec3 t = encoded * 2.0f - 1.0f;\n"
+    "    t.y *= flipGreen;\n"
+    "    t.xy *= strength;\n"
+    "    vec3 dp1 = CeDdx(worldPos);\n"
+    "    vec3 dp2 = CeDdy(worldPos);\n"
+    "    vec2 duv1 = CeDdx(uv);\n"
+    "    vec2 duv2 = CeDdy(uv);\n"
+    "    vec3 dp2perp = cross(dp2, N);\n"
+    "    vec3 dp1perp = cross(N, dp1);\n"
+    "    vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;\n"
+    "    vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;\n"
+    "    float scale = max(dot(T, T), dot(B, B));\n"
+    "    if (scale < 1e-20f) return N;\n"
+    "    float invMax = inversesqrt(scale);\n"
+    "    return normalize(mat3(T * invMax, B * invMax, N) * t);\n"
+    "}\n";
+
 constexpr const char* kDerivativeFunctions =
     "#ifdef CE_VERTEX_STAGE\n"
     "float CeDdx(float v) { return 0.0f; }\n"
@@ -217,6 +240,9 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
     std::unordered_map<std::string, std::string> textureSlots; // path -> generated uniform name
     bool usesRotator = false;
     bool usesNormalFromHeight = false;
+    bool usesNormalMap = false;
+    // Statements evaluated once, ahead of the outputs, that nodes with a costly or repeated result (a texture fetch) assign to a local.
+    std::vector<std::string> statements;
     bool usesDerivatives = false;
     bool usesSrgbDecode = false;
     bool usesLayers = false, usesTriplanar = false, usesVertexLayers = false;
@@ -384,6 +410,10 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
                     usesSrgbDecode = true;
                     expression = "CeSrgbToLinear(" + expression + ")";
                 }
+                // One fetch per Texture Sample node however many nodes read it (a component mask per channel used to repeat it).
+                const std::string local = "ceSample" + std::to_string(nodeId);
+                statements.push_back("vec3 " + local + " = " + expression + ";");
+                expression = local;
             }
         } else if (type == "material.texture.layersample" || type == "material.texture.triplanar") {
             const auto* layersPin = Input(*node, "layers");
@@ -467,6 +497,13 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
             usesDerivatives = true;
             expression = "NormalFromHeight(worldNormal, worldPosition, " + inputExpression("height", "0.0f") + ", "
                        + inputExpression("strength", "1.0f") + ")";
+        } else if (type == "material.normalmap") {
+            usesNormalMap = true;
+            usesDerivatives = true;
+            const auto* flipPin = Input(*node, "flipGreen");
+            const auto* flip = flipPin != nullptr ? std::get_if<bool>(&flipPin->defaultValue) : nullptr;
+            expression = "NormalMapToWorld(" + inputExpression("value", "vec3(0.5f, 0.5f, 1.0f)") + ", worldNormal, worldPosition, vUV, "
+                       + inputExpression("strength", "1.0f") + ", " + (flip != nullptr && *flip ? "-1.0f" : "1.0f") + ")";
         } else if (const auto unary = kUnaryFloatFn.find(type); unary != kUnaryFloatFn.end()) {
             expression = unary->second + "(" + inputExpression("value", "0.0f") + ")";
         } else if (type.starts_with("material.") && type.ends_with(".float")) {
@@ -519,10 +556,14 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
     if (usesSrgbDecode) result.source.declarations += kSrgbDecodeFunction;
     if (usesDerivatives) result.source.declarations += kDerivativeFunctions;
     if (usesNormalFromHeight) result.source.declarations += kNormalFromHeightFunction;
+    if (usesNormalMap) result.source.declarations += kNormalMapFunction;
+    std::string preamble;
+    for (const auto& statement : statements) preamble += "    " + statement + "\n";
 
     std::ostringstream function;
     function << "void EvaluateMaterial(in vec2 vUV, in vec3 worldPosition, in vec3 worldNormal, in vec3 cameraVector, in float time,\n"
              << "                      out vec3 baseColor, out float metallic, out float roughness, out vec3 normal) {\n"
+             << preamble
              << "    baseColor = " << baseColor << ";\n"
              << "    metallic = " << metallic << ";\n"
              << "    roughness = " << roughness << ";\n"
@@ -537,6 +578,7 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
     std::ostringstream vertexFunction;
     vertexFunction << "vec3 EvaluateWorldPositionOffset(in vec3 localPosition, in vec3 worldPosition, in vec3 worldNormal,\n"
                    << "                                  in vec3 cameraVector, in float time, in vec2 vUV) {\n"
+                   << (worldPositionOffset.find("ceSample") != std::string::npos ? preamble : std::string())
                    << "    return " << worldPositionOffset << ";\n}";
     result.source.vertexFunction = vertexFunction.str();
 
