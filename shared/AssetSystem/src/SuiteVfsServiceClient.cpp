@@ -74,11 +74,32 @@ bool serviceProcessExists()
 // The service's heartbeat record, only if it is fresh AND its process still exists.
 bool findLiveService(creation::services::SuiteProcessRecord& out)
 {
+    // Every VFS operation discovers the service first, and enumerating the heartbeat registry parses one JSON file per
+    // suite process: with thousands of reads that alone cost seconds on the calling (often the message) thread. The
+    // service a record names stays the same service for as long as its process lives, so reuse the last live record
+    // while that process exists; a restarted service has a new process id and falls through to a fresh enumeration.
+    static std::mutex cacheMutex;
+    static creation::services::SuiteProcessRecord cached;
+    static bool haveCached = false;
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        if (haveCached && processIsAlive(cached.processId))
+        {
+            out = cached;
+            return true;
+        }
+        haveCached = false;
+    }
     for (const auto& record : creation::services::SuiteProcessRegistry::EnumerateLiveProcesses())
     {
         if (record.appId == kServiceAppId && record.httpPort > 0 && processIsAlive(record.processId))
         {
             out = record;
+            {
+                std::lock_guard<std::mutex> lock(cacheMutex);
+                cached = record;
+                haveCached = true;
+            }
             return true;
         }
     }
