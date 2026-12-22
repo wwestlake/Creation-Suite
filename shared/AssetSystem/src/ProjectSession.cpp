@@ -273,6 +273,25 @@ void ProjectSession::upsertAssetDescriptor(const AssetDescriptor& descriptor)
     manifest.modifiedAt = juce::Time::getCurrentTime();
 }
 
+bool ProjectSession::adoptCommitted(const ProjectManifest& before, const ProjectSession& committed, juce::String& errorMessage)
+{
+    if (!isValid() || !committed.isValid() || committed.projectId != projectId || before.projectId != projectId)
+    {
+        errorMessage = "The committed session belongs to another project.";
+        return false;
+    }
+    juce::var delta;
+    if (!computeManifestDelta(before, committed.manifest, delta, errorMessage)) return errorMessage.isEmpty();
+    if (!applyManifestDelta(delta, manifest, errorMessage)) return false;
+    if (baseManifest.revision == before.revision)
+    {
+        if (!applyManifestDelta(delta, baseManifest, errorMessage)) return false;
+        baseManifest.revision = manifest.revision = committed.manifest.revision;
+        baseManifest.modifiedAt = committed.manifest.modifiedAt;
+    }
+    return true;
+}
+
 bool ProjectSession::removeAssetDescriptorByVersionId(const AssetVersionId& versionId)
 {
     for (int index = 0; index < manifest.assetCatalog.assets.size(); ++index)

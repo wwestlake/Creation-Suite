@@ -103,6 +103,11 @@ public:
     bool commit(juce::String& errorMessage);
     // Refresh metadata without discarding this session's unsaved catalog edits.
     bool refreshManifest(juce::String& errorMessage);
+    // A session is a value: a copy can write entries and commit on another thread while this one stays in use. When that
+    // copy has committed, call this on the original with the manifest the copy started from (`before`) and the copy itself:
+    // the descriptors the copy changed are applied here and, when nothing else was committed meanwhile, this session adopts
+    // the new revision so its next commit is a plain delta. Otherwise the next commit merges as usual.
+    bool adoptCommitted(const ProjectManifest& before, const ProjectSession& committed, juce::String& errorMessage);
 
 private:
     juce::String lastWriteError;
