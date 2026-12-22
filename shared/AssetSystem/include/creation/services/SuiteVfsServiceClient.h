@@ -73,6 +73,10 @@ public:
                        juce::String& errorMessage) const;
     bool readManifest(const juce::String& projectId, creation::assets::ProjectManifest& outManifest,
                       bool* conditionalWritesSupported = nullptr) const;
+    // Saves only what changed (creation::assets::computeManifestDelta). `unsupported` means the running service predates the
+    // endpoint; the caller then uses compareAndWriteManifest. On `saved`, newRevision is the manifest's revision now.
+    enum class ManifestDeltaResult { saved, conflict, failed, unsupported };
+    ManifestDeltaResult commitManifestDelta(const juce::String& projectId, const juce::var& delta, int expectedRevision, int& newRevision) const;
     enum class ManifestWriteResult { saved, conflict, failed };
     ManifestWriteResult compareAndWriteManifest(const juce::String& projectId,
         const creation::assets::ProjectManifest& manifest, int expectedRevision,

@@ -65,6 +65,14 @@ juce::String serializeManifest(const ProjectManifest& manifest, bool prettyPrint
 bool deserializeManifest(const juce::String& jsonText, ProjectManifest& outManifest, juce::String& errorMessage);
 // Merge only this client's edits onto the service's current manifest. Conflicting
 // edits to the same metadata/asset version fail without changing the output.
+// A manifest save that carries only what changed since `base`: the descriptors that were added or changed, the keys of those
+// removed (versionId, or "id|logicalPath" when a descriptor has none) and the changed top-level fields other than the catalog,
+// revision and modification time. The VFS service applies it to the manifest it holds when the revision still matches, so a
+// 1 MB catalog is neither sent nor parsed twice for a one-asset change. Returns false when nothing changed.
+bool computeManifestDelta(const ProjectManifest& base, const ProjectManifest& edited, juce::var& delta, juce::String& error);
+// Applies a delta (as computed above) to `manifest`; false with `error` when it is malformed.
+bool applyManifestDelta(const juce::var& delta, ProjectManifest& manifest, juce::String& error);
+
 bool mergeProjectManifest(const ProjectManifest& base, const ProjectManifest& edited,
                           const ProjectManifest& current, ProjectManifest& merged,
                           juce::String& errorMessage);

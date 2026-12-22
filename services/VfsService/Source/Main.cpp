@@ -495,6 +495,54 @@ int main(int, char*[])
         res.set_content(juce::JSON::toString(creation::assets::toVar(manifest), false).toStdString(), "application/json");
     });
 
+    // A manifest save that carries only what changed (see computeManifestDelta). Same revision rule as the PUT above.
+    http.Post("/project/manifest/delta", [&](const httplib::Request& req, httplib::Response& res)
+    {
+        if (!req.has_header("If-Match") || !req.has_param("projectId"))
+        {
+            res.status = 400;
+            return;
+        }
+        const auto projectId = juce::String(req.get_param_value("projectId"));
+        const auto delta = juce::JSON::parse(juce::String(req.body));
+        creation::assets::ProjectManifest manifest;
+        juce::String errorMessage;
+        int revision = 0;
+        {
+            const juce::ScopedLock lock(storeLock);
+            if (!store.readManifest(projectId, manifest, errorMessage))
+            {
+                res.status = 404;
+                res.set_content(errorMessage.toStdString(), "text/plain");
+                return;
+            }
+            if (req.get_header_value("If-Match") != juce::String(manifest.revision).toStdString())
+            {
+                res.status = 409;
+                res.set_content("Project manifest changed; refresh and merge before saving.", "text/plain");
+                return;
+            }
+            if (!creation::assets::applyManifestDelta(delta, manifest, errorMessage))
+            {
+                res.status = 400;
+                res.set_content(errorMessage.toStdString(), "text/plain");
+                return;
+            }
+            manifest.projectId = projectId;
+            manifest.modifiedAt = juce::Time::getCurrentTime();
+            manifest.revision += 1;
+            if (!store.writeManifest(projectId, manifest, errorMessage))
+            {
+                res.status = 500;
+                res.set_content(errorMessage.toStdString(), "text/plain");
+                return;
+            }
+            revision = manifest.revision;
+        }
+        broadcastEntryChanged(wsClients, wsClientsLock, projectId + ":" + creation::assets::ProjectContainerPaths::manifestPath);
+        res.set_content("{\"revision\": " + std::to_string(revision) + "}", "application/json");
+    });
+
     http.Get("/project/list", [&](const httplib::Request&, httplib::Response& res)
     {
         // Unfiltered by design -- projects are not owned by any app. See
