@@ -404,6 +404,25 @@ bool ProjectSession::commit(juce::String& errorMessage)
     if (baseManifest.revision > 0 && baseManifest.projectId == projectId)
     {
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        // Preferred: send only the difference. A service without the endpoint, a conflict or any failure falls through.
+        juce::var delta;
+        juce::String deltaError;
+        const bool changed = computeManifestDelta(baseManifest, manifest, delta, deltaError);
+        const auto tDiff = juce::Time::getMillisecondCounterHiRes();
+        if (deltaError.isEmpty())
+        {
+            int newRevision = 0;
+            const auto outcome = changed ? client.commitManifestDelta(projectId, delta, baseManifest.revision, newRevision)
+                                         : creation::services::SuiteVfsServiceClient::ManifestDeltaResult::saved;
+            if (outcome == creation::services::SuiteVfsServiceClient::ManifestDeltaResult::saved)
+            {
+                if (changed) { manifest.revision = newRevision; manifest.modifiedAt = juce::Time::getCurrentTime(); }
+                baseManifest = manifest;
+                const auto took = juce::Time::getMillisecondCounterHiRes() - t0;
+                if (took > 500.0) juce::Logger::writeToLog("[project] manifest commit (delta) took " + juce::String(took, 0) + " ms (diff " + juce::String(tDiff - t0, 0) + ", service " + juce::String(took - (tDiff - t0), 0) + ").");
+                return true;
+            }
+        }
         auto direct = manifest;
         direct.modifiedAt = juce::Time::getCurrentTime();
         ProjectManifest saved;

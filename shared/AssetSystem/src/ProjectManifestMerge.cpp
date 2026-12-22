@@ -5,6 +5,86 @@
 
 namespace creation::assets
 {
+namespace
+{
+juce::String descriptorKey(const AssetDescriptor& asset)
+{
+    return asset.versionId.isNotEmpty() ? asset.versionId : asset.id + "|" + asset.logicalPath;
+}
+}
+
+bool computeManifestDelta(const ProjectManifest& base, const ProjectManifest& edited, juce::var& delta, juce::String& error)
+{
+    error = {};
+    if (base.projectId.isEmpty() || edited.projectId != base.projectId)
+    {
+        error = "Cannot compare different project identities.";
+        return false;
+    }
+    std::map<juce::String, juce::String> before;
+    for (const auto& asset : base.assetCatalog.assets) before[descriptorKey(asset)] = juce::JSON::toString(toVar(asset), true);
+    juce::Array<juce::var> upsert, remove;
+    std::set<juce::String> seen;
+    for (const auto& asset : edited.assetCatalog.assets)
+    {
+        const auto key = descriptorKey(asset);
+        if (asset.id.isEmpty() || !seen.insert(key).second)
+        {
+            error = "Project catalog contains an invalid or duplicate asset version.";
+            return false;
+        }
+        const auto found = before.find(key);
+        if (found == before.end() || found->second != juce::JSON::toString(toVar(asset), true)) upsert.add(toVar(asset));
+    }
+    for (const auto& entry : before) if (seen.find(entry.first) == seen.end()) remove.add(entry.first);
+    auto* fields = new juce::DynamicObject();
+    juce::var fieldsVar(fields);
+    const auto a = toVar(base), b = toVar(edited);
+    for (const auto& field : a.getDynamicObject()->getProperties())
+    {
+        const auto key = field.name;
+        if (key == juce::Identifier("assetCatalog") || key == juce::Identifier("revision") || key == juce::Identifier("modifiedAtMs")) continue;
+        if (juce::JSON::toString(a[key], true) != juce::JSON::toString(b[key], true)) fields->setProperty(key, b[key]);
+    }
+    const bool changed = !upsert.isEmpty() || !remove.isEmpty() || fields->getProperties().size() > 0;
+    auto* object = new juce::DynamicObject();
+    object->setProperty("upsert", upsert);
+    object->setProperty("remove", remove);
+    object->setProperty("fields", fieldsVar);
+    delta = juce::var(object);
+    return changed;
+}
+
+bool applyManifestDelta(const juce::var& delta, ProjectManifest& manifest, juce::String& error)
+{
+    if (!delta.isObject()) { error = "The manifest delta is not an object."; return false; }
+    const auto removeKey = [&manifest](const juce::String& key)
+    {
+        for (int i = manifest.assetCatalog.assets.size(); --i >= 0;)
+            if (descriptorKey(manifest.assetCatalog.assets.getReference(i)) == key) manifest.assetCatalog.assets.remove(i);
+    };
+    if (const auto* remove = delta["remove"].getArray())
+        for (const auto& key : *remove) removeKey(key.toString());
+    if (const auto* upsert = delta["upsert"].getArray())
+        for (const auto& value : *upsert)
+        {
+            AssetDescriptor asset;
+            if (!fromVar(value, asset) || asset.id.isEmpty()) { error = "The manifest delta holds an invalid asset descriptor."; return false; }
+            removeKey(descriptorKey(asset));
+            manifest.assetCatalog.assets.add(asset);
+        }
+    const auto* fields = delta["fields"].getDynamicObject();
+    if (fields != nullptr && fields->getProperties().size() > 0)
+    {
+        auto whole = toVar(manifest);
+        for (const auto& field : fields->getProperties()) whole.getDynamicObject()->setProperty(field.name, field.value);
+        ProjectManifest candidate;
+        if (!fromVar(whole, candidate)) { error = "The manifest delta produces an invalid manifest."; return false; }
+        manifest = std::move(candidate);
+    }
+    return true;
+}
+
 bool mergeProjectManifest(const ProjectManifest& base, const ProjectManifest& edited,
                           const ProjectManifest& current, ProjectManifest& merged,
                           juce::String& error)

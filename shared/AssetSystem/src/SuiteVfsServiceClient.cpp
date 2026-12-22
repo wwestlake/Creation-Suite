@@ -505,6 +505,26 @@ bool SuiteVfsServiceClient::readManifest(const juce::String& projectId, creation
     return true;
 }
 
+SuiteVfsServiceClient::ManifestDeltaResult SuiteVfsServiceClient::commitManifestDelta(
+    const juce::String& projectId, const juce::var& delta, int expectedRevision, int& newRevision) const
+{
+    if (httpPort_ <= 0 || expectedRevision < 0) return ManifestDeltaResult::failed;
+    const auto json = juce::JSON::toString(delta, true);
+    int statusCode = 0;
+    auto stream = baseUrl("/project/manifest/delta").withParameter("projectId", projectId)
+        .withPOSTData(juce::MemoryBlock(json.toRawUTF8(), json.getNumBytesAsUTF8())).createInputStream(
+            juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress)
+                .withHttpRequestCmd("POST").withConnectionTimeoutMs(5000)
+                .withExtraHeaders("Content-Type: application/json\r\nIf-Match: " + juce::String(expectedRevision) + "\r\n")
+                .withStatusCode(&statusCode));
+    if (statusCode == 409) return ManifestDeltaResult::conflict;
+    if (statusCode == 404 || statusCode == 405) return ManifestDeltaResult::unsupported;   // an older service has no such route
+    if (stream == nullptr || statusCode != 200) return ManifestDeltaResult::failed;
+    const auto reply = juce::JSON::parse(stream->readEntireStreamAsString());
+    newRevision = static_cast<int>(reply["revision"]);
+    return newRevision > expectedRevision ? ManifestDeltaResult::saved : ManifestDeltaResult::failed;
+}
+
 SuiteVfsServiceClient::ManifestWriteResult SuiteVfsServiceClient::compareAndWriteManifest(
     const juce::String& projectId, const creation::assets::ProjectManifest& manifest,
     int expectedRevision, creation::assets::ProjectManifest& savedManifest) const
