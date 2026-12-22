@@ -397,11 +397,34 @@ bool ProjectSession::commit(juce::String& errorMessage)
         return false;
     }
 
+    // Usual case: nobody else changed the project since this session last read or wrote its manifest. The write is
+    // conditional on that revision, so the service refuses it (409) if that is not true, and nothing needs reading or merging
+    // first. On a 1 MB manifest the read, the merge and the second parse of the answer cost more than the write itself.
+    // Anything else (a conflict, an older service) falls through to the read-merge-write loop below.
+    if (baseManifest.revision > 0 && baseManifest.projectId == projectId)
+    {
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        auto direct = manifest;
+        direct.modifiedAt = juce::Time::getCurrentTime();
+        ProjectManifest saved;
+        const auto result = client.compareAndWriteManifest(projectId, direct, baseManifest.revision, saved);
+        if (result == creation::services::SuiteVfsServiceClient::ManifestWriteResult::saved)
+        {
+            manifest = std::move(saved);
+            baseManifest = manifest;
+            const auto took = juce::Time::getMillisecondCounterHiRes() - t0;
+            if (took > 500.0) juce::Logger::writeToLog("[project] manifest commit (direct) took " + juce::String(took, 0) + " ms.");
+            return true;
+        }
+    }
+
     for (int attempt = 0; attempt < 4; ++attempt)
     {
         ProjectManifest current, merged, saved;
         bool conditionalWrites = false;
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
         if (!client.readManifest(projectId, current, &conditionalWrites)) break;
+        const auto t1 = juce::Time::getMillisecondCounterHiRes();
         if (!conditionalWrites)
         {
             errorMessage = "The VFS service needs an update before it can safely save shared projects.";
@@ -409,7 +432,12 @@ bool ProjectSession::commit(juce::String& errorMessage)
         }
         if (!mergeProjectManifest(baseManifest, manifest, current, merged, errorMessage)) return false;
         merged.modifiedAt = juce::Time::getCurrentTime();
+        const auto t2 = juce::Time::getMillisecondCounterHiRes();
         const auto result = client.compareAndWriteManifest(projectId, merged, current.revision, saved);
+        const auto t3 = juce::Time::getMillisecondCounterHiRes();
+        if (t3 - t0 > 500.0)
+            juce::Logger::writeToLog("[project] manifest commit took " + juce::String(t3 - t0, 0) + " ms (read " + juce::String(t1 - t0, 0)
+                + ", merge " + juce::String(t2 - t1, 0) + ", write " + juce::String(t3 - t2, 0) + ").");
         if (result == creation::services::SuiteVfsServiceClient::ManifestWriteResult::saved)
         {
             manifest = std::move(saved);
