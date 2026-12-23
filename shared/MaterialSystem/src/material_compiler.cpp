@@ -231,7 +231,28 @@ std::vector<std::string> SplitLayerPaths(const std::string& text)
 
 } // namespace
 
-MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::NodeTypeRegistry& registry)
+std::string NormalConventionFromTags(const std::vector<std::string>& tags)
+{
+    std::string found;
+    for (const auto& tag : tags) {
+        std::string lower;
+        for (const char c : tag) lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        if (lower == normalConventionDirectXTag) found = "directx";
+        else if (lower == normalConventionOpenGlTag) found = "opengl";
+    }
+    return found;
+}
+
+bool EffectiveNormalMapFlip(bool flipGreenPin, const std::string& conventionPin, const std::string& declaredConvention)
+{
+    if (flipGreenPin) return true;
+    if (conventionPin == "directx") return true;
+    if (conventionPin == "opengl") return false;
+    return declaredConvention == "directx";
+}
+
+MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::NodeTypeRegistry& registry,
+                                           const MaterialCompileOptions* options)
 {
     MaterialCompileResult result;
     std::unordered_map<ns::NodeId, std::string> cache;
@@ -502,8 +523,30 @@ MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::Nod
             usesDerivatives = true;
             const auto* flipPin = Input(*node, "flipGreen");
             const auto* flip = flipPin != nullptr ? std::get_if<bool>(&flipPin->defaultValue) : nullptr;
+            const auto* conventionPin = Input(*node, "convention");
+            const auto* conventionValue = conventionPin != nullptr ? std::get_if<std::string>(&conventionPin->defaultValue) : nullptr;
+            // The declared convention of the texture feeding this node: follow the colour input upstream to its Texture Sample.
+            std::string declared;
+            if (options != nullptr && options->normalMapConvention) {
+                const auto* valuePin = Input(*node, "value");
+                const auto* source = valuePin != nullptr ? Incoming(graph, nodeId, valuePin->id) : nullptr;
+                for (int hops = 0; source != nullptr && hops < 8; ++hops) {
+                    const auto* upstream = graph.FindNode(source->fromNode);
+                    if (upstream == nullptr) break;
+                    if (upstream->TypeName() == "material.texture.sample2d") {
+                        const auto* texturePin = Input(*upstream, "texture");
+                        const auto* texturePath = texturePin != nullptr ? std::get_if<std::string>(&texturePin->defaultValue) : nullptr;
+                        if (texturePath != nullptr && !texturePath->empty()) declared = options->normalMapConvention(*texturePath);
+                        break;
+                    }
+                    const auto* next = Input(*upstream, "value");
+                    if (next == nullptr) next = Input(*upstream, "a");
+                    source = next != nullptr ? Incoming(graph, upstream->Id(), next->id) : nullptr;
+                }
+            }
+            const bool invert = EffectiveNormalMapFlip(flip != nullptr && *flip, conventionValue != nullptr ? *conventionValue : "auto", declared);
             expression = "NormalMapToWorld(" + inputExpression("value", "vec3(0.5f, 0.5f, 1.0f)") + ", worldNormal, worldPosition, vUV, "
-                       + inputExpression("strength", "1.0f") + ", " + (flip != nullptr && *flip ? "-1.0f" : "1.0f") + ")";
+                       + inputExpression("strength", "1.0f") + ", " + (invert ? "-1.0f" : "1.0f") + ")";
         } else if (const auto unary = kUnaryFloatFn.find(type); unary != kUnaryFloatFn.end()) {
             expression = unary->second + "(" + inputExpression("value", "0.0f") + ")";
         } else if (type.starts_with("material.") && type.ends_with(".float")) {

@@ -204,6 +204,51 @@ void RunSmoke()
             throw std::runtime_error("Derivatives are not guarded from the vertex stage:\n" + glsl);
     }
 
+    // Normal-map convention automation (docs/NORMAL_MAP_CONVENTION.md): a DirectX-tagged texture is corrected without touching the
+    // graph, an explicit pin always wins, and the correction is applied once however it was requested.
+    {
+        namespace ns = ce::node_system;
+        auto glslFor = [&](bool flipPin, const char* conventionPin, const char* declared) {
+            ns::Graph g("NormalConvention");
+            auto* sampleNode = ns::AddRegisteredNode(g, registry, "material.texture.sample2d", &error);
+            auto* mapNode = ns::AddRegisteredNode(g, registry, "material.normalmap", &error);
+            auto* out = ns::AddRegisteredNode(g, registry, "material.surface.output", &error);
+            if (sampleNode == nullptr || mapNode == nullptr || out == nullptr) throw std::runtime_error("Failed to build the normal convention material.");
+            ns::PinId valueIn{}, normalPin{};
+            for (const auto& pin : sampleNode->Inputs())
+                if (pin.name == "texture") sampleNode->FindPin(pin.id)->defaultValue = std::string("normal.png");
+            for (const auto& pin : mapNode->Inputs()) {
+                if (pin.name == "value") valueIn = pin.id;
+                if (pin.name == "flipGreen") mapNode->FindPin(pin.id)->defaultValue = flipPin;
+                if (pin.name == "convention") mapNode->FindPin(pin.id)->defaultValue = std::string(conventionPin);
+            }
+            for (const auto& pin : out->Inputs()) if (pin.name == "normal") normalPin = pin.id;
+            if (!g.Connect(sampleNode->Id(), sampleNode->Outputs().front().id, mapNode->Id(), valueIn).has_value()
+                || !g.Connect(mapNode->Id(), mapNode->Outputs().front().id, out->Id(), normalPin).has_value())
+                throw std::runtime_error("Failed to wire the normal convention material.");
+            ce::material::MaterialCompileOptions options;
+            options.normalMapConvention = [declared](const std::string&) { return std::string(declared); };
+            const auto compiled = ce::material::CompileMaterialGraph(g, registry, &options);
+            if (!compiled.ok) throw std::runtime_error("The normal convention material did not compile.");
+            const std::string text = compiled.source.declarations + compiled.source.evaluateFunction;
+            return text.find("vUV, 1.0f, -1.0f)") != std::string::npos ? -1 : text.find("vUV, 1.0f, 1.0f)") != std::string::npos ? 1 : 0;
+        };
+        auto expectSign = [&](int actual, int wanted, const char* what) {
+            if (actual != wanted) throw std::runtime_error(std::string("Normal-map convention: ") + what);
+        };
+        expectSign(glslFor(false, "auto", ""), 1, "an undeclared map is not inverted");
+        expectSign(glslFor(false, "auto", "opengl"), 1, "an OpenGL-declared map is not inverted");
+        expectSign(glslFor(false, "auto", "directx"), -1, "a DirectX-declared map is inverted automatically");
+        expectSign(glslFor(true, "auto", "directx"), -1, "flipGreen on a DirectX-declared map inverts once, not twice");
+        expectSign(glslFor(true, "auto", "opengl"), -1, "an explicit flipGreen is honoured");
+        expectSign(glslFor(false, "opengl", "directx"), 1, "convention=opengl overrides the DirectX tag");
+        expectSign(glslFor(false, "directx", ""), -1, "convention=directx inverts an undeclared map");
+        if (ce::material::NormalConventionFromTags({"Albedo", "NORMAL:DirectX"}) != "directx"
+            || ce::material::NormalConventionFromTags({"normal:directx", "normal:opengl"}) != "opengl"
+            || !ce::material::NormalConventionFromTags({}).empty())
+            throw std::runtime_error("Normal convention tags are not read correctly.");
+    }
+
     // Texture Coordinate tiling: repeats per unit, read from the pins when they are not wired.
     {
         namespace ns = ce::node_system;

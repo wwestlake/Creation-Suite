@@ -198,14 +198,16 @@ void RegisterMaterialNodeTypes(ns::NodeTypeRegistry& registry)
     registry.Register({.typeName = "material.normalmap", .domain = ns::Domain::Material,
                        .inputs = {{"value", {ns::PinKind::Data, ns::DataType::Color}, ns::Vec3Default{0.5f, 0.5f, 1.0f}},
                                   {"strength", {ns::PinKind::Data, ns::DataType::Float}, 1.0f},
-                                  {"flipGreen", {ns::PinKind::Data, ns::DataType::Bool}, false}},
+                                  {"flipGreen", {ns::PinKind::Data, ns::DataType::Bool}, false},
+                                  {"convention", {ns::PinKind::Data, ns::DataType::String}, std::string("auto")}},
                        .outputs = {{"value", {ns::PinKind::Data, ns::DataType::Color}, {}}},
                        .displayName = "Normal Map", .category = "Utility",
                        .description = "Turns a tangent-space normal map (the sampled colour, 0 to 1, as a Texture Sample gives "
                                       "it) into the world-space normal Material Output's Normal input takes. The tangent basis "
                                       "comes from screen-space derivatives of the surface's position and UV, so geometry needs "
-                                      "no stored tangents. strength scales the bumps; turn flipGreen on for maps whose Y points "
-                                      "down (DirectX convention). Fragment-stage only. Wiring a Texture Sample straight into "
+                                      "no stored tangents. strength scales the bumps; flipGreen forces the green channel "
+                                      "inverted. convention is auto (follow the texture asset's normal:directx / normal:opengl tag, "
+                                      "so a DirectX map is corrected automatically), directx or opengl (override the tag). Fragment-stage only. Wiring a Texture Sample straight into "
                                       "Normal reads the map as if it were already in world space, which is wrong."});
 
     // --- Texture ---
