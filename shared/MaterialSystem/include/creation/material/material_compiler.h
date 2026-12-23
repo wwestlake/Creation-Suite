@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <functional>
 #include <string>
 #include <vector>
@@ -89,6 +90,10 @@ struct MaterialCompileOptions {
 //   convention pin "auto" / absent      -> invert exactly when the sampled texture is declared DirectX
 // The result is a single boolean, so a map that is both tagged DirectX and has flipGreen set is inverted once, never twice.
 bool EffectiveNormalMapFlip(bool flipGreenPin, const std::string& conventionPin, const std::string& declaredConvention);
+
+// Graphs compiled by CompileMaterialGraph since the process started, from any caller (loader, editor panel, tests). Editing a
+// material's runtime parameters or textures must never move it (tests/MaterialUniformEditSmoke.cpp).
+std::size_t MaterialGraphCompilationCount() noexcept;
 
 MaterialCompileResult CompileMaterialGraph(const node_system::Graph& graph,
                                            const node_system::NodeTypeRegistry& registry,

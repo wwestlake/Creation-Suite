@@ -55,4 +55,8 @@ set_target_properties(creation_suite_frust_script_runner_smoke PROPERTIES OUTPUT
 
 add_executable(creation_suite_frust_script_cache_smoke tests/ScriptCacheSmoke.cpp)
 target_link_libraries(creation_suite_frust_script_cache_smoke PRIVATE creation_suite_frust_plugin_runtime frust_lang)
+# Builds that exclude JUCE's bundled zlib (the Engine's) provide ZLIB::ZLIB; the smoke links it where it exists.
+if(TARGET ZLIB::ZLIB)
+    target_link_libraries(creation_suite_frust_script_cache_smoke PRIVATE ZLIB::ZLIB)
+endif()
 set_target_properties(creation_suite_frust_script_cache_smoke PROPERTIES OUTPUT_NAME "DjehutiSuiteFrustScriptCacheSmoke")

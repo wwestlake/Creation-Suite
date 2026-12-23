@@ -4,6 +4,7 @@
 #include <node_system/flow_nodes.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdlib>
 #include <functional>
@@ -251,9 +252,13 @@ bool EffectiveNormalMapFlip(bool flipGreenPin, const std::string& conventionPin,
     return declaredConvention == "directx";
 }
 
+namespace { std::atomic<std::size_t> gCompilations{ 0 }; }
+std::size_t MaterialGraphCompilationCount() noexcept { return gCompilations.load(); }
+
 MaterialCompileResult CompileMaterialGraph(const ns::Graph& graph, const ns::NodeTypeRegistry& registry,
                                            const MaterialCompileOptions* options)
 {
+    ++gCompilations;
     MaterialCompileResult result;
     std::unordered_map<ns::NodeId, std::string> cache;
     std::unordered_map<ns::NodeId, bool> visiting;
