@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -68,7 +69,29 @@ struct MaterialCompileResult {
     std::vector<std::string> errors;
 };
 
+// Tangent-space normal-map convention (docs/NORMAL_MAP_CONVENTION.md). A texture asset declares it with a tag.
+constexpr const char* normalConventionOpenGlTag = "normal:opengl";   // green = +Y up; the Suite default for an untagged map
+constexpr const char* normalConventionDirectXTag = "normal:directx"; // green = +Y down; needs the green channel inverted
+
+// "directx", "opengl" or "" (undeclared) from a texture asset's tags. The last convention tag wins; case is ignored.
+std::string NormalConventionFromTags(const std::vector<std::string>& tags);
+
+struct MaterialCompileOptions {
+    // The declared convention ("directx", "opengl" or "") of the texture a Normal Map node samples, by the texture's
+    // reference as authored on the Texture Sample node. Unset means no texture declares anything.
+    std::function<std::string(const std::string& textureReference)> normalMapConvention;
+};
+
+// Effective green-channel inversion of a Normal Map node, in one place so every compiler agrees:
+//   flipGreen pin true                  -> invert (explicit, always honoured)
+//   convention pin "directx"            -> invert (explicit override of the texture's tag)
+//   convention pin "opengl"             -> never auto-invert (explicit override; flipGreen is still honoured)
+//   convention pin "auto" / absent      -> invert exactly when the sampled texture is declared DirectX
+// The result is a single boolean, so a map that is both tagged DirectX and has flipGreen set is inverted once, never twice.
+bool EffectiveNormalMapFlip(bool flipGreenPin, const std::string& conventionPin, const std::string& declaredConvention);
+
 MaterialCompileResult CompileMaterialGraph(const node_system::Graph& graph,
-                                           const node_system::NodeTypeRegistry& registry);
+                                           const node_system::NodeTypeRegistry& registry,
+                                           const MaterialCompileOptions* options = nullptr);
 
 } // namespace ce::material
