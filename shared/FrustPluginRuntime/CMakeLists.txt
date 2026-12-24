@@ -60,3 +60,12 @@ if(TARGET ZLIB::ZLIB)
     target_link_libraries(creation_suite_frust_script_cache_smoke PRIVATE ZLIB::ZLIB)
 endif()
 set_target_properties(creation_suite_frust_script_cache_smoke PROPERTIES OUTPUT_NAME "DjehutiSuiteFrustScriptCacheSmoke")
+
+# The FRust language test corpus run in the embedded environment (source text through the compiler library and the
+# plug-in host). This replaces running the standalone command-line compiler over the same programs.
+add_executable(creation_suite_frust_corpus_test tests/EmbeddedCorpusTest.cpp)
+target_link_libraries(creation_suite_frust_corpus_test PRIVATE creation_suite_frust_plugin_runtime frust_lang)
+if(TARGET ZLIB::ZLIB)
+    target_link_libraries(creation_suite_frust_corpus_test PRIVATE ZLIB::ZLIB)
+endif()
+set_target_properties(creation_suite_frust_corpus_test PROPERTIES OUTPUT_NAME "DjehutiSuiteFrustCorpusTest")

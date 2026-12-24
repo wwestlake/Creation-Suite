@@ -25,7 +25,7 @@ Non-goal: this is not meant to become a general-purpose C++/GLSL IDE. Other lang
 ## 3. Code-Level Editing Capabilities
 
 - syntax highlighting via a per-format `CodeTokeniser` (Engine's `FrustCodeTokeniser`, `Source/Views/PodEditorPanel.cpp`, is the reference to extract, not reinvent)
-- real diagnostics, not guesses — **not yet possible for FRust as a live, edit-pause check**: FRust has no embeddable parse/sema library today, only the `frust_compiler` CLI (parses, runs sema/codegen, reports errors to stderr) and `frust_plugin_host`'s JIT load path (requires a `manifest "...";` declaration). Station's own DslPanel (`apps/CreationStation/Source/Views/DslPanel.cpp`) shells out to `frust_compiler --emit-obj` per Compile click as its current workaround — real inline-squiggle diagnostics would need either a genuinely embeddable FRust frontend library (doesn't exist yet) or a debounced background `frust_compiler` invocation per edit pause, not a design this spec should assume is trivial.
+- real diagnostics, not guesses — **available through the embedded compiler**: `frust::Compile` (CompilerApi.h) takes source text and returns structured diagnostics in process; there is no standalone compiler. Live edit-pause squiggles use that call.
 - bracket/paren matching, auto-indent, code folding
 - symbol outline / go-to-definition for FRust: not sourced from anything today (no sema output to source it from) — out of scope until the diagnostics gap above is resolved
 - multi-cursor editing
