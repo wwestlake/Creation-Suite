@@ -6,7 +6,7 @@ Status: plan for review. Nothing in section 6 onward is built. Written 2026-09-2
 
 These are the user's words from 2026-09-20, in order. The original requirements document (written with another LLM) was never checked in and could not be found; if it turns up, it replaces or extends this list.
 
-1. **The compiler is embedded in the app.** It runs inside the app's own process. The app never starts `frust_compiler`, `frate.exe` or any other tool to compile or build.
+1. **The compiler is embedded in the app.** It runs inside the app's own process. The app never starts `frate.exe` or any other tool to compile or build.
 2. **The VFS is the compiler's only file system.** The compiler and Frate read and write "files" through the VFS, the way every other part of the suite does.
 3. **The compiler writes its log output to the VFS.**
 4. **Static linking.** The compiler and Frate are static libraries linked into the app. The app ships no library files of ours. (Windows system DLLs are fine.)
@@ -16,7 +16,7 @@ These are the user's words from 2026-09-20, in order. The original requirements 
 Consequences the user stated or implied:
 
 - Nothing requires Windows file paths. Paths are virtual names; where they live is the front end's business.
-- The command-line `frust_compiler` and `frate` are front ends for people in a terminal. They are not what the apps use.
+- There is no standalone `frust_compiler` any more (removed 2026-12-24). `frate` is the only command-line front end, and it compiles in process. All FRust tests run embedded: `shared/FrustPluginRuntime` builds `DjehutiSuiteFrustCorpusTest`, which runs the language corpus in `third_party/FrustLang/.../tests/corpus`.
 
 ## 2. The design in one picture
 
@@ -40,7 +40,7 @@ Consequences the user stated or implied:
         | FileSystem = disk    |   | FileSystem = the VFS       |   | FileSystem = map |
         | LogSink   = console  |   | LogSink   = VFS log entries|   | LogSink = vector |
         +----------------------+   +----------------------------+   +------------------+
-        frust_compiler, frate       Station, Developer, Engine, ...     smoke tests
+        frate                       Station, Developer, Engine, ...     smoke tests
 ```
 
 The libraries know nothing about disks, consoles or the VFS. They only know `HostEnvironment`. That is what makes the front end swappable.
@@ -112,7 +112,7 @@ The interactive "choose a cache folder" prompt and the settings file are command
 
 ## 5. The front ends
 
-**Command-line front end (FrustLang repository).** `DiskFileSystem` (virtual paths map to a directory on disk), `ConsoleLogSink`. `frust_compiler` and `frate` become thin `main()`s: parse arguments, build a disk environment, call the library. `frate build` calls the compiler library in-process instead of starting `frust_compiler_x.exe`. It stays a terminal tool.
+**Command-line front end (FrustLang repository).** `DiskFileSystem` (virtual paths map to a directory on disk), `ConsoleLogSink`. `frate` is a thin `main()`: parse arguments, build a disk environment, call the library. `frate build` calls the compiler library in-process instead of starting a compiler program. It stays a terminal tool.
 
 **Suite front end (suite repository, `shared/FrustHost`).**
 
@@ -154,7 +154,7 @@ Each phase ends with tests passing and a merge the user can review.
 
 Automatic checks that run on every PR and fail the build:
 
-- **No external tools.** No app or shared source references `frust_compiler`, `frate.exe`, `link.exe` or starts a process to compile.
+- **No external tools.** No app or shared source references the removed `frust_compiler`, `frate.exe`, `link.exe` or starts a process to compile.
 - **No I/O in the libraries.** A test builds `frust_lang` and `frate_core` with a hooked file layer and fails if the library opens a file or writes to the console outside `HostEnvironment`.
 - **VFS-only storage.** After exercising compile, build-pod, run and plugin load in the suite front end, the storage root holds only `vfs.bin` and the heartbeat file, and nothing is written to Roaming or the temp folder.
 - **No shipped libraries.** The built app's imports contain only Windows system DLLs and the Visual C++ runtime; the release package contains no library file of ours.
