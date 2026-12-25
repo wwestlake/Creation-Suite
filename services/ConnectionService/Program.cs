@@ -48,7 +48,121 @@ static class Cfg
 /// <summary>An application adapter: how to find a running instance and speak its local API.</summary>
 record Adapter(string AppId, string DisplayName, string DiscoveryFile, string Protocol = "agent-api-v1");
 
-record AppInstance(string InstanceId, string AppId, string DisplayName, string BaseUrl, string Token, string Version, JsonArray Tools);
+record AppInstance(string InstanceId, string AppId, string DisplayName, string BaseUrl, string Token, string Version, JsonArray Tools)
+{
+    /// <summary>The application serves the universal assistant conversation contract (/v1/assistant/sessions).</summary>
+    public bool Conversational { get; init; }
+}
+
+/// <summary>
+/// Universal AI conversation bridge. Every remote assistant that works with an application gets its own session (and
+/// panel) inside that application, through the application's /v1/assistant contract: identity, history, progress,
+/// results, and a queue for messages the user types to an assistant that cannot be pushed to.
+/// </summary>
+static class Conversation
+{
+    public static readonly string[] ToolNames = { "assistant_say", "assistant_inbox", "assistant_progress" };
+    record Sess(string Id, string Token);
+    static readonly Dictionary<string, Sess> sessions = new();   // instanceId|grantId
+
+    public static JsonArray VirtualTools() => new()
+    {
+        Tool("assistant_say", "Post a message to the user, in YOUR OWN conversation panel inside this application. Use it to report what you did or to ask the user something.",
+             new JsonObject { ["text"] = new JsonObject { ["type"] = "string" } }, "text"),
+        Tool("assistant_inbox", "Fetch messages the user typed to you in your conversation panel in this application (they are queued while you are away). Call it at the start of each turn; tool results also report pendingUserMessages.",
+             new JsonObject()),
+        Tool("assistant_progress", "Show what you are doing in this application, with optional 0..1 fraction, in your panel. Empty operation clears it.",
+             new JsonObject { ["operation"] = new JsonObject { ["type"] = "string" }, ["fraction"] = new JsonObject { ["type"] = "number" }, ["text"] = new JsonObject { ["type"] = "string" } }),
+    };
+
+    static JsonObject Tool(string name, string description, JsonObject props, params string[] required)
+    {
+        var req = new JsonArray(); foreach (var r in required) req.Add(r);
+        return new JsonObject { ["name"] = name, ["description"] = description, ["class"] = "read",
+            ["inputSchema"] = new JsonObject { ["type"] = "object", ["properties"] = props, ["required"] = req } };
+    }
+
+    static HttpRequestMessage Req(AppInstance app, HttpMethod m, string path, string token, JsonNode? body = null)
+    {
+        var r = new HttpRequestMessage(m, app.BaseUrl.TrimEnd('/') + path);
+        r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (body != null) r.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        return r;
+    }
+
+    public static async Task<bool> Probe(HttpClient http, string baseUrl, string token)
+    {
+        try
+        {
+            using var r = new HttpRequestMessage(HttpMethod.Get, baseUrl.TrimEnd('/') + "/v1/assistant/sessions");
+            r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var resp = await http.SendAsync(r);
+            return resp.IsSuccessStatusCode;
+        }
+        catch { return false; }
+    }
+
+    static async Task<Sess?> Ensure(HttpClient http, AppInstance app, string grantId, string name, string userId, bool fresh = false)
+    {
+        var key = app.InstanceId + "|" + grantId;
+        if (!fresh) lock (sessions) if (sessions.TryGetValue(key, out var have)) return have;
+        var body = new JsonObject
+        {
+            ["displayName"] = name, ["kind"] = "remote-gateway", ["resumeKey"] = "gw:" + grantId, ["canReceivePush"] = false,
+            ["authContext"] = new JsonObject { ["via"] = "lagdaemon-mcp-gateway", ["grantId"] = grantId, ["account"] = userId },
+        };
+        using var resp = await http.SendAsync(Req(app, HttpMethod.Post, "/v1/assistant/sessions", app.Token, body));
+        if (!resp.IsSuccessStatusCode) return null;
+        var j = JsonNode.Parse(await resp.Content.ReadAsStringAsync());
+        var s = new Sess(j!["sessionId"]!.GetValue<string>(), j["sessionToken"]!.GetValue<string>());
+        lock (sessions) sessions[key] = s;
+        return s;
+    }
+
+    // One call on behalf of an assistant; re-registers once if the application restarted and forgot the session.
+    static async Task<JsonNode?> Send(HttpClient http, AppInstance app, string grantId, string name, string userId, HttpMethod m, string suffix, JsonNode? body)
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            var s = await Ensure(http, app, grantId, name, userId, attempt > 0);
+            if (s == null) return null;
+            using var resp = await http.SendAsync(Req(app, m, $"/v1/assistant/sessions/{s.Id}{suffix}", s.Token, body));
+            if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized) continue;
+            var t = await resp.Content.ReadAsStringAsync();
+            try { return JsonNode.Parse(t); } catch { return null; }
+        }
+        return null;
+    }
+
+    public static async Task<(bool, JsonNode?, string?)> HandleTool(HttpClient http, AppInstance app, string tool, JsonNode args, string grantId, string name, string userId)
+    {
+        switch (tool)
+        {
+            case "assistant_say":
+                var text = args["text"]?.ToString() ?? "";
+                if (text == "") return (false, null, "text is required.");
+                var posted = await Send(http, app, grantId, name, userId, HttpMethod.Post, "/messages", new JsonObject { ["text"] = text });
+                return posted == null ? (false, null, "The application did not accept the message.") : (true, new JsonObject { ["delivered"] = true }, null);
+            case "assistant_inbox":
+                var inbox = await Send(http, app, grantId, name, userId, HttpMethod.Get, "/messages?pending=1", null);
+                return inbox == null ? (false, null, "The application's conversation is unavailable.") : (true, inbox, null);
+            default:
+                var p = await Send(http, app, grantId, name, userId, HttpMethod.Post, "/progress", args.DeepClone());
+                return (true, new JsonObject { ["ok"] = true }, null);
+        }
+    }
+
+    /// <summary>Show a regular tool call in the assistant's panel (progress while it runs, result or error after) and report queued user messages.</summary>
+    public static Task Begin(HttpClient http, AppInstance app, string grantId, string name, string userId, string tool) =>
+        Send(http, app, grantId, name, userId, HttpMethod.Post, "/progress", new JsonObject { ["operation"] = tool, ["text"] = "running" });
+
+    public static async Task<int> End(HttpClient http, AppInstance app, string grantId, string name, string userId, string tool, bool ok, string? error)
+    {
+        await Send(http, app, grantId, name, userId, HttpMethod.Post, "/result", new JsonObject { ["operation"] = tool, ["ok"] = ok, ["text"] = ok ? "Finished: " + tool : "Failed: " + tool + " - " + error });
+        var s = await Send(http, app, grantId, name, userId, HttpMethod.Get, "", null);
+        return s?["messages"] is JsonArray ms ? ms.Count(m => m?["from"]?.ToString() == "user" && m?["delivery"]?.ToString() == "pending") : 0;
+    }
+}
 
 static class Adapters
 {
@@ -147,7 +261,9 @@ static class Adapters
             try
             {
                 var tools = await FetchTools(http, baseUrl, token);
-                var inst = new AppInstance(id, appId, display, baseUrl, token, version, tools);
+                var conversational = await Conversation.Probe(http, baseUrl, token);
+                if (conversational) foreach (var vt in Conversation.VirtualTools()) tools.Add(vt);
+                var inst = new AppInstance(id, appId, display, baseUrl, token, version, tools) { Conversational = conversational };
                 cache[id] = inst; found.Add(inst);
             }
             catch { }
@@ -281,7 +397,7 @@ class Service
         {
             string S(string k) => msg[k]?.ToString() ?? "";
             var args = msg["arguments"] ?? new JsonObject();
-            var canon = $"{id}|{S("instanceId")}|{S("tool")}|{S("class")}|{S("nonce")}|{S("exp")}|{S("userId")}|" +
+            var canon = $"{id}|{S("instanceId")}|{S("tool")}|{S("class")}|{S("nonce")}|{S("exp")}|{S("userId")}|{S("grantId")}|{S("assistantName")}|" +
                         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(args.ToJsonString()))).ToLowerInvariant();
             var sig = Convert.ToHexString(HMACSHA256.HashData(sessionKey, Encoding.UTF8.GetBytes(canon))).ToLowerInvariant();
             if (!CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(sig), Encoding.ASCII.GetBytes(S("sig")))) { await Fail("Invalid invocation signature."); return; }
@@ -293,11 +409,26 @@ class Service
             if (tool == null) { await Fail("Tool is not published by this application."); return; }
             var cls = tool["class"]!.GetValue<string>();
             if (cls != S("class") || !LocallyAllowed(app.AppId, cls)) { await Fail($"Blocked by local policy ({cls})."); return; }
+            var assistant = "AI assistant";
+            try { assistant = Encoding.UTF8.GetString(Convert.FromBase64String(S("assistantName"))); } catch { }
             var cts = new CancellationTokenSource(TimeSpan.FromMinutes(30));
             lock (running) running[id] = cts;
             try
             {
+                if (Conversation.ToolNames.Contains(S("tool")))
+                {
+                    var (cok, cres, cerr) = await Conversation.HandleTool(http, app, S("tool"), args, S("grantId"), assistant, S("userId"));
+                    await send(new JsonObject { ["type"] = "result", ["id"] = id, ["ok"] = cok, ["result"] = cres, ["error"] = cerr });
+                    return;
+                }
+                if (app.Conversational) await Conversation.Begin(http, app, S("grantId"), assistant, S("userId"), S("tool"));
                 var (ok, result, error) = await CallApp(app, S("tool"), args, id, cts.Token);
+                if (app.Conversational)
+                {
+                    var queued = await Conversation.End(http, app, S("grantId"), assistant, S("userId"), S("tool"), ok, error);
+                    if (queued > 0 && result is JsonObject ro2) ro2["pendingUserMessages"] = queued;
+                    else if (queued > 0) result = new JsonObject { ["result"] = result?.DeepClone(), ["pendingUserMessages"] = queued };
+                }
                 await send(new JsonObject { ["type"] = "result", ["id"] = id, ["ok"] = ok, ["result"] = result, ["error"] = error });
             }
             finally { lock (running) running.Remove(id); }
