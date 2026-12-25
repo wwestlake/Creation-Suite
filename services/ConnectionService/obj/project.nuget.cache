@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "dgSpecHash": "6MWpvUU33Wc=",
+  "success": true,
+  "projectFilePath": "D:\\CreationSuite-Workspaces\\DjehutiSuite\\services\\ConnectionService\\DjehutiConnect.csproj",
+  "expectedPackageFiles": [
+    "D:\\Temp\\nuget\\system.security.cryptography.protecteddata\\9.0.0\\system.security.cryptography.protecteddata.9.0.0.nupkg.sha512"
+  ],
+  "logs": []
+}
