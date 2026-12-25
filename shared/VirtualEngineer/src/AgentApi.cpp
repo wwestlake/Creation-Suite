@@ -1,4 +1,5 @@
 #include <creation/agent/AgentApi.h>
+#include <creation/assistant/AssistantSessionApi.h>
 
 #include <creation/services/SuiteVfsJsonStore.h>
 #include <creation/services/SuiteVfsServiceClient.h>
@@ -188,6 +189,16 @@ void AgentApi::handle(juce::StreamingSocket& socket)
     if (! readRequest(socket, request))
     {
         writeJson(socket, 400, "Bad Request", errorBody("Invalid HTTP request."));
+        return;
+    }
+    // The universal assistant conversation contract: registering and listing take the app's bearer; everything else a
+    // session's own token (shared/AssistantSessions).
+    if (assistantHub != nullptr && creation::assistant::isAssistantApiPath(request.path))
+    {
+        const auto response = creation::assistant::handleAssistantApi(*assistantHub, request.method, request.path, request.query,
+                                                                        request.body, request.authorization,
+                                                                        request.authorization == "Bearer " + token);
+        writeJson(socket, response.status, response.status == 201 ? "Created" : response.status == 200 ? "OK" : "Error", response.body);
         return;
     }
     if (request.authorization != "Bearer " + token)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <creation/agent/VirtualEngineer.h>
+#include <creation/assistant/AssistantSessionHub.h>
 #include <juce_core/juce_core.h>
 
 #include <functional>
@@ -47,6 +48,9 @@ public:
     // The most recent live registration of this app's API ({ baseUrl, token, ... }), or a void var when it is not
     // running. Asks the VFS service's live app registry.
     static juce::var registration(creation::assets::SuiteAppDomain app);
+
+    // The app's universal assistant conversation hub; when set, /v1/assistant/... serves the shared session contract.
+    creation::assistant::AssistantSessionHub* assistantHub = nullptr;
 
     // For tests: run on-message-thread work where it happens (a console test has no message loop).
     bool runDirectlyForTesting = false;

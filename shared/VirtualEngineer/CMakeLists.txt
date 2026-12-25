@@ -1,11 +1,16 @@
+if(NOT TARGET creation_suite_assistant_sessions)
+    add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../AssistantSessions" "${CMAKE_BINARY_DIR}/CreationSuiteSharedAssistantSessions")
+endif()
+
 add_library(creation_suite_virtual_engineer STATIC
     src/VirtualEngineer.cpp
     src/AgentApi.cpp
     src/Tools.cpp
+    src/ByokSessionBridge.cpp
 )
 
 target_include_directories(creation_suite_virtual_engineer PUBLIC include)
-target_link_libraries(creation_suite_virtual_engineer PUBLIC creation_suite_litesemrag juce::juce_events)
+target_link_libraries(creation_suite_virtual_engineer PUBLIC creation_suite_litesemrag creation_suite_assistant_sessions juce::juce_events)
 target_compile_features(creation_suite_virtual_engineer PUBLIC cxx_std_20)
 
 if(MSVC)
@@ -39,9 +44,10 @@ add_test(
 # The panels: the chat bound to the engineer, and the Cards panel. A separate target so the engineer itself needs no GUI.
 add_library(creation_suite_virtual_engineer_ui STATIC
     src/EngineerChat.cpp
+    src/SuiteAssistantConversation.cpp
     src/CardsPanel.cpp
 )
-target_link_libraries(creation_suite_virtual_engineer_ui PUBLIC creation_suite_virtual_engineer creation_suite_ui juce::juce_gui_basics)
+target_link_libraries(creation_suite_virtual_engineer_ui PUBLIC creation_suite_virtual_engineer creation_suite_assistant_sessions_ui creation_suite_ui juce::juce_gui_basics)
 target_compile_features(creation_suite_virtual_engineer_ui PUBLIC cxx_std_20)
 if(MSVC)
     target_compile_options(creation_suite_virtual_engineer_ui PRIVATE /FS)
