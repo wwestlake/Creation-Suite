@@ -52,6 +52,8 @@ record AppInstance(string InstanceId, string AppId, string DisplayName, string B
 {
     /// <summary>The application serves the universal assistant conversation contract (/v1/assistant/sessions).</summary>
     public bool Conversational { get; init; }
+    /// <summary>"agent-api-v1" (CAD, DEWB, Virtual Engineer apps) or "developer-api-v1" (Creation Engine: /v1/discovery, /v1/commands, /v1/jobs).</summary>
+    public string Protocol { get; init; } = "agent-api-v1";
 }
 
 /// <summary>
@@ -224,6 +226,31 @@ static class Adapters
         return "edit";
     }
 
+    // Creation Engine's Developer API: the command catalog becomes the tool list (permission read -> read; control -> by name).
+    static async Task<JsonArray> FetchDeveloperTools(HttpClient http, string baseUrl, string token)
+    {
+        var tools = new JsonArray();
+        using var req = new HttpRequestMessage(HttpMethod.Get, baseUrl.TrimEnd('/') + "/v1/discovery?detail=full");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var resp = await http.SendAsync(req);
+        if (!resp.IsSuccessStatusCode) return tools;
+        var root = JsonNode.Parse(await resp.Content.ReadAsStringAsync());
+        foreach (var c in root?["commands"] as JsonArray ?? new JsonArray())
+        {
+            var id = c?["id"]?.GetValue<string>();
+            if (string.IsNullOrEmpty(id) || c?["available"]?.GetValue<bool>() == false || c?["allowed"]?.GetValue<bool>() == false) continue;
+            var read = c?["permission"]?.GetValue<string>() == "read";
+            var schema = c?["parameters"];
+            tools.Add(new JsonObject
+            {
+                ["name"] = id, ["description"] = c?["description"]?.GetValue<string>() ?? "",
+                ["class"] = read ? "read" : (ClassFor(id) is "read" ? "edit" : ClassFor(id)),
+                ["inputSchema"] = schema is JsonObject so && so.ContainsKey("type") ? schema.DeepClone() : new JsonObject { ["type"] = "object", ["additionalProperties"] = true },
+            });
+        }
+        return tools;
+    }
+
     static async Task<JsonArray> FetchTools(HttpClient http, string baseUrl, string token)
     {
         var tools = new JsonArray();
@@ -254,16 +281,16 @@ static class Adapters
     public static async Task<List<AppInstance>> Discover(HttpClient http, Dictionary<string, AppInstance> cache)
     {
         var found = new List<AppInstance>();
-        async Task Add(string appId, string display, string baseUrl, string token, string version, string instanceKey)
+        async Task Add(string appId, string display, string baseUrl, string token, string version, string instanceKey, string protocol = "agent-api-v1")
         {
             var id = $"{appId}:{instanceKey}";
             if (cache.TryGetValue(id, out var c) && c.BaseUrl == baseUrl && c.Token == token) { found.Add(c); return; }
             try
             {
-                var tools = await FetchTools(http, baseUrl, token);
-                var conversational = await Conversation.Probe(http, baseUrl, token);
+                var tools = protocol == "developer-api-v1" ? await FetchDeveloperTools(http, baseUrl, token) : await FetchTools(http, baseUrl, token);
+                var conversational = protocol == "agent-api-v1" && await Conversation.Probe(http, baseUrl, token);
                 if (conversational) foreach (var vt in Conversation.VirtualTools()) tools.Add(vt);
-                var inst = new AppInstance(id, appId, display, baseUrl, token, version, tools) { Conversational = conversational };
+                var inst = new AppInstance(id, appId, display, baseUrl, token, version, tools) { Conversational = conversational, Protocol = protocol };
                 cache[id] = inst; found.Add(inst);
             }
             catch { }
@@ -281,7 +308,9 @@ static class Adapters
             catch { }
         }
         foreach (var (app, baseUrl, token, pid) in await VfsApps(http))
-            if (app != "" && baseUrl.StartsWith("http://127.0.0.1"))
+            if (app == "engine-developer" && token != "" && baseUrl.StartsWith("http://127.0.0.1"))
+                await Add("djehuti-engine", "Djehuti Engine", baseUrl, token, "", pid.ToString(), "developer-api-v1");
+            else if (app != "" && baseUrl.StartsWith("http://127.0.0.1"))
                 await Add("djehuti-" + app.ToLowerInvariant(), "Djehuti " + app, baseUrl, token, "", pid.ToString());
         foreach (var k in cache.Keys.Where(k => found.All(f => f.InstanceId != k)).ToList()) cache.Remove(k);
         return found;
@@ -445,6 +474,7 @@ class Service
             if (body != null) r.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
             return r;
         }
+        if (app.Protocol == "developer-api-v1") return await CallDeveloperApi(app, tool, args, ct);
         using var resp = await http.SendAsync(Req(HttpMethod.Post, "/v1/tools/call", new JsonObject { ["name"] = tool, ["arguments"] = args.DeepClone(), ["requestId"] = requestId }), ct);
         var text = await resp.Content.ReadAsStringAsync(ct);
         var node = TryParse(text);
@@ -470,6 +500,34 @@ class Service
         bool ok = status != null ? status == "completed" : resp.IsSuccessStatusCode;
         if (ok && res is JsonObject ro && ro["ok"]?.GetValue<bool>() == false) ok = false;
         return (ok, res?.DeepClone(), ok ? null : (res?["error"]?.ToString() ?? $"HTTP {(int)resp.StatusCode}"));
+    }
+
+    async Task<(bool, JsonNode?, string?)> CallDeveloperApi(AppInstance app, string command, JsonNode args, CancellationToken ct)
+    {
+        HttpRequestMessage Req(HttpMethod m, string path, JsonNode? body = null)
+        {
+            var r = new HttpRequestMessage(m, app.BaseUrl.TrimEnd('/') + path);
+            r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", app.Token);
+            if (body != null) r.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+            return r;
+        }
+        using var resp = await http.SendAsync(Req(HttpMethod.Post, "/v1/commands/" + command, args), ct);
+        var node = TryParse(await resp.Content.ReadAsStringAsync(ct));
+        var jobId = node?["id"]?.GetValue<string>();
+        for (int i = 0; i < 3600 && jobId != null && node?["state"]?.GetValue<string>() is "queued" or "running"; i++)
+        {
+            try { await Task.Delay(500, ct); }
+            catch (OperationCanceledException)
+            {
+                try { using var c = await http.SendAsync(Req(HttpMethod.Delete, "/v1/jobs/" + jobId)); } catch { }
+                return (false, null, "Cancelled.");
+            }
+            using var p = await http.SendAsync(Req(HttpMethod.Get, "/v1/jobs/" + jobId), ct);
+            node = TryParse(await p.Content.ReadAsStringAsync(ct));
+        }
+        var state = node?["state"]?.GetValue<string>();
+        bool ok = state != null ? state == "succeeded" : resp.IsSuccessStatusCode;
+        return (ok, (node?["result"] ?? node)?.DeepClone(), ok ? null : (node?["error"]?["message"]?.ToString() ?? node?["error"]?.ToString() ?? $"HTTP {(int)resp.StatusCode}"));
     }
 
     static JsonNode? TryParse(string s) { try { return JsonNode.Parse(s); } catch { return new JsonObject { ["text"] = s }; } }
