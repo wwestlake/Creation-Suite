@@ -44,6 +44,7 @@ add_test(
 # The panels: the chat bound to the engineer, and the Cards panel. A separate target so the engineer itself needs no GUI.
 add_library(creation_suite_virtual_engineer_ui STATIC
     src/EngineerChat.cpp
+    src/SuiteAssistantConversation.cpp
     src/CardsPanel.cpp
 )
 target_link_libraries(creation_suite_virtual_engineer_ui PUBLIC creation_suite_virtual_engineer creation_suite_assistant_sessions_ui creation_suite_ui juce::juce_gui_basics)
