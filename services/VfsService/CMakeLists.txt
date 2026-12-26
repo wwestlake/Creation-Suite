@@ -63,10 +63,15 @@ endif()
 
 find_package(ZLIB REQUIRED)
 
-set(CREATION_VFS_DLL_COPY_PREFIX "")
-if(CMAKE_PREFIX_PATH)
-    list(GET CMAKE_PREFIX_PATH 0 CREATION_VFS_DLL_COPY_PREFIX)
-endif()
+# The zlib this program links, taken from where ZLIB was actually found. (CMAKE_PREFIX_PATH is not that place: its first entry
+# can be the LLVM tree, and a copy step that looked there silently staged no DLL.) A static zlib has no DLL to stage.
+get_filename_component(CREATION_VFS_ZLIB_PREFIX "${ZLIB_INCLUDE_DIR}" DIRECTORY)
+set(CREATION_VFS_ZLIB_DLL_COMMANDS "")
+foreach(_dll "${CREATION_VFS_ZLIB_PREFIX}/bin/z.dll" "${CREATION_VFS_ZLIB_PREFIX}/debug/bin/zd.dll")
+    if(EXISTS "${_dll}")
+        list(APPEND CREATION_VFS_ZLIB_DLL_COMMANDS COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "@SHARED_BIN@/")
+    endif()
+endforeach()
 
 # ORDER MATTERS: zlib and the libraries that use it come BEFORE the suite's own libraries. This program tells JUCE to use the
 # external zlib (JUCE_INCLUDE_ZLIB_CODE=0 above), but the suite libraries below were compiled with JUCE's bundled zlib, so
@@ -116,13 +121,13 @@ creation_suite_get_shared_bin_dir(CREATION_VFS_SHARED_BIN_DIR)
 # what caused Djehuti Station to hang on startup after the AppData folder
 # rename (the client's rebuilt code expected the new folder name; the old
 # service binary still assumed the old one).
+string(REPLACE "@SHARED_BIN@" "${CREATION_VFS_SHARED_BIN_DIR}" CREATION_VFS_ZLIB_DLL_COMMANDS "${CREATION_VFS_ZLIB_DLL_COMMANDS}")
 option(CREATION_VFS_COPY_SHARED_BIN "Copy service into shared runtime directory" ON)
 if(CREATION_VFS_COPY_SHARED_BIN)
 add_custom_command(TARGET CreationSuiteVfsService POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CREATION_VFS_SHARED_BIN_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:CreationSuiteVfsService>" "${CREATION_VFS_SHARED_BIN_DIR}/"
-    COMMAND cmd /c "if exist \"${CREATION_VFS_DLL_COPY_PREFIX}\\bin\\z.dll\" copy /Y \"${CREATION_VFS_DLL_COPY_PREFIX}\\bin\\z.dll\" \"${CREATION_VFS_SHARED_BIN_DIR}\\\" >nul"
-    COMMAND cmd /c "if exist \"${CREATION_VFS_DLL_COPY_PREFIX}\\debug\\bin\\zd.dll\" copy /Y \"${CREATION_VFS_DLL_COPY_PREFIX}\\debug\\bin\\zd.dll\" \"${CREATION_VFS_SHARED_BIN_DIR}\\\" >nul"
+    ${CREATION_VFS_ZLIB_DLL_COMMANDS}
     COMMENT "Copying CreationSuiteVfsService (and its runtime DLLs) to the shared per-agent bin directory"
 )
 
