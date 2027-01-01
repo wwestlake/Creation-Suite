@@ -1,3 +1,4 @@
+#include <creation/suite/testing/IsolatedSuiteRoot.h>
 #include <creation/services/SuiteAiSettings.h>
 #include <creation/services/SuiteAiOrchestration.h>
 #include <creation/services/SuiteAiProviderRuntime.h>
@@ -26,6 +27,7 @@ int main()
 {
     try
     {
+        const creation::suite::testing::IsolatedSuiteRoot isolatedRoot;
         // The real suite settings - the AI accounts and their keys among them - must never be read or overwritten by a
         // test. Remember them exactly, then send every settings entry this test saves to its own scope in the VFS.
         juce::MemoryBlock realAiSettings;

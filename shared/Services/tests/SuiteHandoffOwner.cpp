@@ -10,9 +10,9 @@
 
 int main(int argc, char* argv[])
 {
-    if (argc < 4)
+    if (argc < 5)
     {
-        std::cerr << "usage: SuiteHandoffOwner <appId> <containerPath> <releasedFlagPath>" << std::endl;
+        std::cerr << "usage: SuiteHandoffOwner <appId> <containerPath> <releasedFlagPath> <pipeName>" << std::endl;
         return 2;
     }
 
@@ -24,9 +24,10 @@ int main(int argc, char* argv[])
     creation::services::SuiteProcessRegistration registration;
     registration.RegisterSelf(appId);
     registration.SetOpenProject(containerFile);
+    const juce::String pipeName(argv[4]);
 
     creation::services::SuiteProjectHandoffListener listener;
-    listener.start(registration.getPipeName(), [&](juce::File requested)
+    listener.start(pipeName, [&](juce::File requested)
     {
         if (requested == containerFile)
         {

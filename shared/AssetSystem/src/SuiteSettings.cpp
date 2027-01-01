@@ -89,8 +89,24 @@ bool SuiteSettingsStore::save(const SuiteSettings& settings, juce::String& error
     return true;
 }
 
+namespace
+{
+juce::String serviceMutexName(const char* purpose)
+{
+    const auto overridden = juce::SystemStats::getEnvironmentVariable(suiteConfigDirectoryVariable, {});
+    return juce::String("Local\\DjehutiSuiteVfsService.") + purpose
+        + (overridden.isNotEmpty() ? "." + juce::String::toHexString(overridden.toLowerCase().hashCode64()) : juce::String());
+}
+}
+
+juce::String vfsServiceInstanceMutexName() { return serviceMutexName("Instance"); }
+juce::String vfsServiceLaunchMutexName() { return serviceMutexName("Launch"); }
+
 juce::File SuiteSettingsStore::getSuiteConfigDirectory() const
 {
+    if (const auto overridden = juce::SystemStats::getEnvironmentVariable(suiteConfigDirectoryVariable, {}); overridden.isNotEmpty())
+        return juce::File(overridden);
+
     return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
         .getChildFile("Djehuti-Suite");
 }
