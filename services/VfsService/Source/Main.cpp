@@ -170,7 +170,7 @@ int main(int, char*[])
     // One service per Windows session, whoever starts it. Two apps launching at the same moment can each start a copy;
     // the second copy must leave before it opens vfs.bin. The name is shared with SuiteVfsServiceClient (vfsServiceInstanceMutexName),
     // and the OS releases it when this process ends, however it ends.
-    HANDLE instanceMutex = CreateMutexW(nullptr, TRUE, creation::suite::vfsServiceInstanceMutexName);
+    HANDLE instanceMutex = CreateMutexW(nullptr, TRUE, creation::suite::vfsServiceInstanceMutexName().toWideCharPointer());
     if (instanceMutex == nullptr || GetLastError() == ERROR_ALREADY_EXISTS)
     {
         std::cout << "[vfs-service] another instance is already running; exiting." << std::endl;

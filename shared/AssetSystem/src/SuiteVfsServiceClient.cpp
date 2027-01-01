@@ -62,7 +62,7 @@ bool processIsAlive(juce::uint32 pid)
 bool serviceProcessExists()
 {
 #if JUCE_WINDOWS
-    HANDLE handle = OpenMutexW(SYNCHRONIZE, FALSE, creation::suite::vfsServiceInstanceMutexName);
+    HANDLE handle = OpenMutexW(SYNCHRONIZE, FALSE, creation::suite::vfsServiceInstanceMutexName().toWideCharPointer());
     if (handle == nullptr) return false;
     CloseHandle(handle);
     return true;
@@ -155,7 +155,7 @@ struct LaunchLock
     explicit LaunchLock(int timeoutMs)
     {
 #if JUCE_WINDOWS
-        handle = CreateMutexW(nullptr, FALSE, creation::suite::vfsServiceLaunchMutexName);
+        handle = CreateMutexW(nullptr, FALSE, creation::suite::vfsServiceLaunchMutexName().toWideCharPointer());
         if (handle != nullptr)
         {
             const auto result = WaitForSingleObject(handle, (DWORD) juce::jmax(0, timeoutMs));

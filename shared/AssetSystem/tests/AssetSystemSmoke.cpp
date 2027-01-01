@@ -5,6 +5,8 @@
 #include <creation/assets/ProjectWorkspaceService.h>
 #include <creation/assets/AssetResolver.h>
 #include <creation/suite/SuiteStoragePaths.h>
+#include <creation/suite/testing/IsolatedSuiteRoot.h>
+#include <creation/services/SuiteVfsServiceClient.h>
 
 #include <juce_core/juce_core.h>
 
@@ -23,6 +25,8 @@ int main()
 {
     try
     {
+        const creation::suite::testing::IsolatedSuiteRoot isolatedRoot;
+
         // Every kind survives its storage token: what is written is read back as the same kind.
         {
             using creation::assets::AssetKind;
@@ -34,15 +38,8 @@ int main()
                     fail("The asset kind \"" + creation::assets::toStorageToken(kind) + "\" does not survive its storage token.");
         }
 
-        // Project storage now goes through the already-running, shared CreationSuiteVfsService
-        // process -- it uses whatever suiteVfsRoot IT loaded at its own startup, not a value
-        // fabricated here, so this can no longer isolate itself into a fresh temp VFS root the
-        // way it could when ProjectSession mounted its own local FatFs container directly. Use
-        // the real configured settings and clean up this test's own project folders at the end
-        // instead (same pattern as shared/Services/tests/ServicesSmoke.cpp's project-storage
-        // coverage). tempRoot is still used for local scratch files (import sources, materialized
-        // lease temp files) -- those never go through the service, so they're still fully
-        // isolable here.
+        // Project storage goes through the storage service. The service this test starts uses the isolated root above;
+        // tempRoot holds local scratch files (import sources, materialized lease temp files) that never reach it.
         juce::String settingsError;
         const auto settings = creation::suite::SuiteSettingsStore().load(settingsError);
 
@@ -87,12 +84,21 @@ int main()
             if (session.getProjectId() != projectId)
                 fail("ProjectSession's projectId should match its manifest's projectId.");
 
-            // Flat layout -- projects are not nested under an app-domain
-            // folder (see docs/architecture/Suite-Shared-Project-Model.md).
-            const auto realFolder = creation::suite::getProjectContainerDirectory(settings)
-                                        .getChildFile(projectId);
-            if (! realFolder.isDirectory())
-                fail("createNew should have created a real project folder on disk (not a packed container).");
+            // Projects live inside the suite's single container (Suite-VFS-Single-Container-Plan): the service lists the
+            // new project, and no folder for it appears on disk.
+            {
+                creation::services::SuiteVfsServiceClient client;
+                juce::Array<creation::services::SuiteVfsServiceClient::ProjectSummary> projects;
+                if (! client.discover() || ! client.listProjects(projects))
+                    fail("Could not list projects from the storage service.");
+                bool listed = false;
+                for (const auto& summary : projects)
+                    listed = listed || summary.projectId == projectId;
+                if (! listed)
+                    fail("createNew should have created a project in the storage service.");
+                if (creation::suite::getProjectContainerDirectory(settings).exists())
+                    fail("createNew must not create project folders on disk.");
+            }
 
             if (! session.writeEntry(descriptor.logicalPath, juce::MemoryBlock("TEST-DATA", 9)))
                 fail("ProjectSession writeEntry failed.");

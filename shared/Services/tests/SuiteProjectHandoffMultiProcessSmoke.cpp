@@ -1,8 +1,8 @@
 // Proves the project handoff protocol works across a real OS process
 // boundary: spawns SuiteHandoffOwner as a genuine child process that
-// registers an open project, asks it to release over the real IPC path,
-// and confirms both the acknowledgement and the actual callback-driven
-// release (and the registry update) really happened.
+// listens for a release request, asks it to release over the real IPC path,
+// confirms both the acknowledgement and the actual callback-driven
+// release really happened, and that the app wrote no registration file.
 #include <creation/services/SuiteProcessRegistry.h>
 #include <creation/services/SuiteProjectHandoff.h>
 
@@ -44,36 +44,25 @@ int main()
         args.add(testAppId);
         args.add(containerFile.getFullPathName());
         args.add(releasedFlag.getFullPathName());
+        const auto pipeName = "DjehutiSuiteHandoffSmoke-" + testAppId;
+        args.add(pipeName);
 
         juce::ChildProcess owner;
         if (! owner.start(args))
             fail("Could not launch SuiteHandoffOwner.");
 
-        creation::services::SuiteProcessRecord ownerRecord;
-        bool found = false;
+        // The owner's listener takes a moment to come up.
+        bool acknowledged = false;
         const auto findDeadline = juce::Time::getCurrentTime() + juce::RelativeTime::seconds(10);
-        while (juce::Time::getCurrentTime() < findDeadline)
+        while (! acknowledged && juce::Time::getCurrentTime() < findDeadline)
         {
             if (! owner.isRunning())
-                fail("SuiteHandoffOwner exited before registering.");
-
-            for (const auto& record : creation::services::SuiteProcessRegistry::EnumerateLiveProcesses())
-            {
-                if (record.appId == testAppId && record.openProjectContainerPath == containerFile.getFullPathName())
-                {
-                    ownerRecord = record;
-                    found = true;
-                    break;
-                }
-            }
-            if (found)
-                break;
-            juce::Thread::sleep(25);
+                fail("SuiteHandoffOwner exited before listening.");
+            acknowledged = creation::services::SuiteProjectHandoffRequestRelease(pipeName, containerFile);
+            if (! acknowledged)
+                juce::Thread::sleep(25);
         }
-        if (! found)
-            fail("Never saw the owner's registration with the expected open project.");
-
-        if (! creation::services::SuiteProjectHandoffRequestRelease(ownerRecord.pipeName, containerFile))
+        if (! acknowledged)
             fail("SuiteProjectHandoffRequestRelease did not get an acknowledgement.");
 
         const auto releaseDeadline = juce::Time::getCurrentTime() + juce::RelativeTime::seconds(5);
@@ -84,12 +73,10 @@ int main()
             juce::Thread::sleep(25);
         }
 
-        bool stillOpen = false;
+        // Only the storage service keeps a heartbeat file: an app that registers must not appear on disk.
         for (const auto& record : creation::services::SuiteProcessRegistry::EnumerateLiveProcesses())
-            if (record.appId == testAppId && record.openProjectContainerPath == containerFile.getFullPathName())
-                stillOpen = true;
-        if (stillOpen)
-            fail("Registry still shows the project as open after release.");
+            if (record.appId == testAppId)
+                fail("An app registration was written to the registry; only the storage service may register.");
 
         stopFlag.replaceWithText("stop");
         if (! owner.waitForProcessToFinish(10000))
