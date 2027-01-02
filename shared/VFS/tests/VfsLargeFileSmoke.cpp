@@ -30,8 +30,9 @@ int main()
 {
     try
     {
-        const auto containerFile = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                                        .getChildFile("creation_suite_vfs_largefile_smoke_" + juce::String(juce::Random::getSystemRandom().nextInt()) + ".suitevfs");
+        // Beside the program, in the build tree: several gigabytes do not belong in whatever drive holds the temp folder.
+        const auto containerFile = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
+                                        .getSiblingFile("creation_suite_vfs_largefile_smoke_" + juce::String(juce::Random::getSystemRandom().nextInt()) + ".suitevfs");
         containerFile.deleteFile();
 
         juce::String errorMessage;
